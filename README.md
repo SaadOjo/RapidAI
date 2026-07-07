@@ -1,0 +1,99 @@
+# RapidAI Sales Demo
+
+Minimal Turkish voice-first sales assistant demo for a retail sales representative.
+
+The demo has two screens:
+
+- Sales representative: `http://127.0.0.1:5173/rep`
+- Customer onboarding: `http://127.0.0.1:5173/customer`
+
+Default mode uses local Whisper for Turkish speech-to-text and local deterministic parsing for form/product fields. No OpenAI API key is required for the default setup.
+
+## Prerequisites
+
+- Node.js 20+
+- npm
+- Python 3.10+
+- A browser with microphone permission enabled for `http://127.0.0.1:5173`
+
+Local Whisper model files are downloaded on first transcription and cached outside the repo by Whisper.
+
+## Quick Start
+
+```bash
+git clone git@github.com:SaadOjo/RapidAI.git
+cd RapidAI
+./scripts/bootstrap.sh
+npm run dev
+```
+
+Open:
+
+```text
+http://127.0.0.1:5173/rep
+```
+
+For the customer-facing screen:
+
+```text
+http://127.0.0.1:5173/customer
+```
+
+## Manual Setup
+
+```bash
+npm install
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip setuptools wheel
+.venv/bin/python -m pip install -r requirements.txt
+cp .env.example .env
+npm run dev
+```
+
+## Environment
+
+Default `.env.example`:
+
+```env
+OPENAI_API_KEY=
+TRANSCRIBE_PROVIDER=local
+LOCAL_WHISPER_MODEL=tiny
+INTERPRET_PROVIDER=local
+OPENAI_TRANSCRIBE_MODEL=whisper-1
+OPENAI_INTERPRET_MODEL=gpt-4o-mini
+PORT=5173
+```
+
+Useful options:
+
+- `LOCAL_WHISPER_MODEL=tiny|base|small|medium|large`
+- `LOCAL_WHISPER_PYTHON=/path/to/python` if you do not use `.venv/bin/python`
+- `TRANSCRIBE_PROVIDER=openai` to use OpenAI transcription instead of local Whisper
+- `INTERPRET_PROVIDER=openai` to use OpenAI for structured field extraction
+
+If using OpenAI providers, set:
+
+```env
+OPENAI_API_KEY=your_api_key
+TRANSCRIBE_PROVIDER=openai
+INTERPRET_PROVIDER=openai
+```
+
+## Production Build
+
+```bash
+npm run build
+npm start
+```
+
+Then open:
+
+```text
+http://127.0.0.1:5173/rep
+```
+
+## Notes
+
+- The local parser can extract product selection numbers and basic customer fields from Turkish text.
+- Microphone capture works best in Chrome or Safari opened directly, not embedded browser views.
+- Local Whisper can be slow on first run because it downloads and loads the model.
