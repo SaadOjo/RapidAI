@@ -427,6 +427,11 @@ app.post("/api/interpret", async (req, res) => {
 
     const interpreted = JSON.parse(response.output_text);
     interpreted.selectionNumber = parseSelectionNumber(text);
+    const fallbackIdNumber = extractIdNumber(text);
+    const interpretedIdNumber = String(interpreted.customer?.idNumber || "").replace(/\D/g, "").slice(0, 11);
+    if (fallbackIdNumber.length === 11 && interpretedIdNumber.length !== 11) {
+      interpreted.customer.idNumber = fallbackIdNumber;
+    }
     res.json({ source: "openai", ...interpreted });
   } catch (error) {
     res.status(500).json({ error: error.message || "Yorumlama başarısız." });

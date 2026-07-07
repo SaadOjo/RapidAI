@@ -215,6 +215,49 @@ function parseSelection(command) {
   return null;
 }
 
+function extractCustomerId(text) {
+  const numericId = text.match(/\b\d{11}\b/)?.[0];
+  if (numericId) return numericId;
+
+  const digitWords = {
+    sifir: "0",
+    sıfır: "0",
+    bir: "1",
+    iki: "2",
+    uc: "3",
+    üç: "3",
+    dort: "4",
+    dört: "4",
+    bes: "5",
+    beş: "5",
+    alti: "6",
+    altı: "6",
+    yedi: "7",
+    sekiz: "8",
+    dokuz: "9"
+  };
+
+  const tokens = normalize(text)
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const digits = [];
+
+  for (const token of tokens) {
+    if (/^\d$/.test(token)) {
+      digits.push(token);
+    } else if (digitWords[token]) {
+      digits.push(digitWords[token]);
+    } else if (digits.length && digits.length < 11) {
+      digits.length = 0;
+    }
+
+    if (digits.length === 11) return digits.join("");
+  }
+
+  return text.replace(/\D/g, "").slice(0, 11);
+}
+
 async function interpretTranscript(text, mode, context = {}) {
   const response = await fetch("/api/interpret", {
     method: "POST",
@@ -437,11 +480,15 @@ function RepScreen() {
     if (step === "customer_id") {
       setTranscript(trimmed);
       const interpreted = await interpretTranscript(trimmed, "customer");
-      const extractedId = interpreted?.customer?.idNumber || trimmed.replace(/\D/g, "").slice(0, 11);
+      const apiId = String(interpreted?.customer?.idNumber || "")
+        .replace(/\D/g, "")
+        .slice(0, 11);
+      const fallbackId = extractCustomerId(trimmed);
+      const extractedId = apiId.length === 11 ? apiId : fallbackId;
+      setCustomerId(extractedId);
       if (extractedId.length === 11) {
-        checkCustomer(extractedId);
+        setMessage("Kimlik numarası dolduruldu. Kontrol edin.");
       } else {
-        setCustomerId(extractedId);
         setMessage("Kimlik numarası bulunamadı.");
       }
       return;
@@ -923,7 +970,11 @@ function CustomerScreen() {
 
     const interpreted = await interpretTranscript(trimmed, "customer");
     const parsed = interpreted?.customer || {};
-    const nextId = parsed.idNumber || trimmed.match(/\b\d{11}\b/)?.[0] || "";
+    const apiId = String(parsed.idNumber || "")
+      .replace(/\D/g, "")
+      .slice(0, 11);
+    const fallbackId = extractCustomerId(trimmed);
+    const nextId = apiId.length === 11 ? apiId : fallbackId;
     if (nextId) setIdNumber(nextId);
     if (parsed.name) setName(parsed.name);
     if (parsed.address) setAddress(parsed.address);
