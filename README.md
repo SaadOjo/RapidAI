@@ -69,7 +69,7 @@ Useful options:
 - `LOCAL_WHISPER_MODEL=tiny|base|small|medium|large`
 - `LOCAL_WHISPER_PYTHON=/path/to/python` if you do not use `.venv/bin/python`
 - `TRANSCRIBE_PROVIDER=openai` to use OpenAI transcription instead of local Whisper
-- `INTERPRET_PROVIDER=openai` to use OpenAI for structured field extraction
+- `INTERPRET_PROVIDER=openai` to use OpenAI for structured field extraction and fuzzy catalog matching
 
 If using OpenAI providers, set:
 
@@ -95,5 +95,6 @@ http://127.0.0.1:5173/rep
 ## Notes
 
 - The local parser can extract product selection numbers and basic customer fields from Turkish text.
+- With `INTERPRET_PROVIDER=openai`, product utterances are matched against the current catalog using code, brand, model, product type, and specs such as size, capacity, panel type, and refresh rate.
 - Microphone capture works best in Chrome or Safari opened directly, not embedded browser views.
 - Local Whisper can be slow on first run because it downloads and loads the model.

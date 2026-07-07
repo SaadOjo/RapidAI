@@ -186,9 +186,25 @@ function findProducts(command) {
     .slice(0, 4);
 }
 
+function productCatalogForInterpretation() {
+  return products.map((product) => ({
+    code: product.code,
+    name: product.name,
+    category: product.category,
+    brand: product.brand,
+    model: product.model,
+    specs: product.specs
+  }));
+}
+
 function exactProductFromCommand(command) {
   const normalizedCommand = normalize(command);
   return products.find((product) => normalizedCommand.includes(normalize(product.code)));
+}
+
+function productByCode(code) {
+  if (!code) return null;
+  return products.find((product) => normalize(product.code) === normalize(code)) || null;
 }
 
 function parseSelection(command) {
@@ -199,11 +215,11 @@ function parseSelection(command) {
   return null;
 }
 
-async function interpretTranscript(text, mode) {
+async function interpretTranscript(text, mode, context = {}) {
   const response = await fetch("/api/interpret", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, mode })
+    body: JSON.stringify({ text, mode, ...context })
   });
   if (!response.ok) return null;
   return response.json();
@@ -441,8 +457,10 @@ function RepScreen() {
     setSaleConfirmed(false);
     setMessage("");
 
-    const interpreted = await interpretTranscript(trimmed, "product");
-    const selection = interpreted?.selectionNumber || parseSelection(trimmed);
+    const interpreted = await interpretTranscript(trimmed, "product", {
+      products: productCatalogForInterpretation()
+    });
+    const selection = parseSelection(trimmed);
     if (selection && matches[selection - 1]) {
       setSelectedProduct(matches[selection - 1].product);
       setStep("product_confirm");
@@ -450,6 +468,14 @@ function RepScreen() {
     }
 
     const productQuery = interpreted?.productQuery || trimmed;
+    const interpretedProduct = productByCode(interpreted?.matchedProductCode);
+    if (interpretedProduct && (interpreted.matchConfidence || interpreted.confidence || 0) >= 0.55) {
+      setMatches([{ product: interpretedProduct, score: Math.round((interpreted.matchConfidence || 0.75) * 100) }]);
+      setSelectedProduct(interpretedProduct);
+      setStep("product_confirm");
+      return;
+    }
+
     const found = findProducts(productQuery);
     const exactProduct = exactProductFromCommand(productQuery);
     setMatches(found);

@@ -112,7 +112,7 @@ function extractIdNumber(text) {
   return "";
 }
 
-function fallbackInterpret(text) {
+function fallbackInterpret(text, products = []) {
   const idNumber = extractIdNumber(text);
   const name =
     text.match(/(?:ad(?:im|ım)?|ad soyad(?:im|ım)?|isim)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ\s]+?)(?:\s+adres|\s+ables|\s*$)/)
@@ -120,15 +120,40 @@ function fallbackInterpret(text) {
       ?.trim() || "";
   const address = text.match(/(?:adres|ables)(?:im|ım)?\s+(.+)$/i)?.[1]?.trim() || "";
   const selectionNumber = parseSelectionNumber(text);
+  const normalizedText = normalizeTurkish(text);
+  const matchedProduct =
+    products.find((product) => normalizedText.includes(normalizeTurkish(product.code || ""))) ||
+    products.find(
+      (product) =>
+        normalizedText.includes(normalizeTurkish(product.model || "")) ||
+        normalizedText.includes(normalizeTurkish(product.name || ""))
+    );
 
   return {
     source: "local_fallback",
     intent: selectionNumber ? "product_select" : "unknown",
     productQuery: text,
     selectionNumber,
+    matchedProductCode: matchedProduct?.code || "",
+    matchConfidence: matchedProduct ? 0.75 : 0,
+    matchReason: matchedProduct ? "Local exact or model match." : "",
     customer: { idNumber, name, address },
     confidence: 0.4
   };
+}
+
+function catalogFromRequest(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 50).map((product) => ({
+    code: String(product?.code || "").slice(0, 80),
+    name: String(product?.name || "").slice(0, 180),
+    category: String(product?.category || "").slice(0, 80),
+    brand: String(product?.brand || "").slice(0, 80),
+    model: String(product?.model || "").slice(0, 80),
+    specs: Array.isArray(product?.specs)
+      ? product.specs.map((spec) => String(spec).slice(0, 80)).slice(0, 12)
+      : []
+  }));
 }
 
 function audioExtension(file) {
@@ -319,13 +344,14 @@ app.post("/api/transcribe", upload.single("audio"), async (req, res) => {
 app.post("/api/interpret", async (req, res) => {
   const text = String(req.body?.text || "").trim();
   const mode = String(req.body?.mode || "general");
+  const productCatalog = catalogFromRequest(req.body?.products);
   if (!text) {
     res.status(400).json({ error: "text gerekli." });
     return;
   }
 
   if (process.env.INTERPRET_PROVIDER !== "openai") {
-    res.json(fallbackInterpret(text));
+    res.json(fallbackInterpret(text, productCatalog));
     return;
   }
 
@@ -344,11 +370,14 @@ app.post("/api/interpret", async (req, res) => {
           role: "system",
           content:
             "Türkçe perakende satış asistanı için kısa konuşmaları yapılandır. " +
-            "Sadece söylenen bilgileri çıkar. Eksik alanları boş string veya 0 bırak."
+            "Sadece söylenen bilgileri çıkar. Eksik alanları boş string veya 0 bırak. " +
+            "Ürün modu için verilen katalogdan en yakın ürünü bul. Kod, marka, model, ekran boyutu, teknoloji, kapasite, devir ve ürün tipi ipuçlarını birlikte değerlendir. " +
+            "selectionNumber sadece kullanıcı ekrandaki sonuçlardan birinci/ikinci/üçüncü/dördüncü gibi bir seçenek seçiyorsa dolsun; 55 inç, 120 Hz, 9 kg gibi ürün özelliklerinden selectionNumber çıkarma. " +
+            "Belirsizse matchedProductCode boş kalsın ve matchConfidence düşük olsun. Katalogda olmayan ürün kodu uydurma."
         },
         {
           role: "user",
-          content: JSON.stringify({ mode, text })
+          content: JSON.stringify({ mode, text, products: productCatalog })
         }
       ],
       text: {
@@ -366,6 +395,9 @@ app.post("/api/interpret", async (req, res) => {
               },
               productQuery: { type: "string" },
               selectionNumber: { type: "integer" },
+              matchedProductCode: { type: "string" },
+              matchConfidence: { type: "number" },
+              matchReason: { type: "string" },
               customer: {
                 type: "object",
                 additionalProperties: false,
@@ -378,13 +410,24 @@ app.post("/api/interpret", async (req, res) => {
               },
               confidence: { type: "number" }
             },
-            required: ["intent", "productQuery", "selectionNumber", "customer", "confidence"]
+            required: [
+              "intent",
+              "productQuery",
+              "selectionNumber",
+              "matchedProductCode",
+              "matchConfidence",
+              "matchReason",
+              "customer",
+              "confidence"
+            ]
           }
         }
       }
     });
 
-    res.json({ source: "openai", ...JSON.parse(response.output_text) });
+    const interpreted = JSON.parse(response.output_text);
+    interpreted.selectionNumber = parseSelectionNumber(text);
+    res.json({ source: "openai", ...interpreted });
   } catch (error) {
     res.status(500).json({ error: error.message || "Yorumlama başarısız." });
   }
