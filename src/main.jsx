@@ -893,6 +893,8 @@ function CustomerScreen() {
   const [idNumber, setIdNumber] = useState(request?.idNumber || "");
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
+  const [customerStep, setCustomerStep] = useState("voice");
+  const [customerTranscript, setCustomerTranscript] = useState("");
   const [formMessage, setFormMessage] = useState("");
   const [savedCustomer, setSavedCustomer] = useState(null);
   const customerVoice = useVoiceCapture(handleCustomerTranscript, (error) => setFormMessage(error));
@@ -905,6 +907,8 @@ function CustomerScreen() {
         setIdNumber(event.data.request.idNumber || "");
         setName("");
         setAddress("");
+        setCustomerStep("voice");
+        setCustomerTranscript("");
         setFormMessage("");
         setSavedCustomer(null);
       }
@@ -915,6 +919,7 @@ function CustomerScreen() {
   async function handleCustomerTranscript(text) {
     const trimmed = text.trim();
     if (!trimmed) return;
+    setCustomerTranscript(trimmed);
 
     const interpreted = await interpretTranscript(trimmed, "customer");
     const parsed = interpreted?.customer || {};
@@ -924,7 +929,12 @@ function CustomerScreen() {
     if (parsed.address) setAddress(parsed.address);
 
     const filled = [nextId, parsed.name, parsed.address].filter(Boolean).length;
-    setFormMessage(filled ? "Sesli bilgi forma işlendi." : "Ses çözümlendi, doldurulacak alan bulunamadı.");
+    if (filled) {
+      setFormMessage("Bilgiler çıkarıldı. Kontrol edin.");
+      setCustomerStep("review");
+    } else {
+      setFormMessage("Ses çözümlendi, doldurulacak alan bulunamadı.");
+    }
   }
 
   function submitCustomer(event) {
@@ -941,31 +951,46 @@ function CustomerScreen() {
     channel.postMessage({ type: "customer_saved", customer });
     channel.close();
     setSavedCustomer(customer);
+    setCustomerStep("done");
   }
 
   const formReady = idNumber.length === 11 && name.trim() && address.trim();
 
   return (
-    <main className="customer-shell">
-      <section className="customer-panel">
+    <main className="customer-shell voice-shell">
+      <section className="customer-panel customer-voice-panel voice-step">
         <p className="eyebrow">Müşteri ekranı</p>
-        <h1>{savedCustomer ? "Kayıt tamamlandı" : "Kayıt Bilgileri"}</h1>
+        <h1>{savedCustomer ? "Kayıt tamamlandı" : "Müşteri kaydı"}</h1>
         {!request && <div className="empty">Satış temsilcisinden kayıt isteği bekleniyor.</div>}
 
-        {request && !savedCustomer && (
-          <form onSubmit={submitCustomer}>
-            <button
-              type="button"
-              className="voice-fill-button"
-              onClick={customerVoice.toggleRecording}
-              disabled={customerVoice.loading}
-              aria-pressed={customerVoice.recording}
-            >
-              <Mic size={16} />
-              {customerVoice.recording ? "Kaydı durdur" : customerVoice.loading ? "Çözümleniyor" : "Sesle doldur"}
-            </button>
+        {request && !savedCustomer && customerStep === "voice" && (
+          <div className="customer-voice-step">
+            <p className="step-copy customer-copy">
+              Kimlik numaranızı, adınızı ve adresinizi tek seferde söyleyin.
+            </p>
+            <HoldToTalk
+              voice={customerVoice}
+              idleText="Basılı tut konuş"
+              activeText="Bırakınca işlenecek"
+            />
+            {customerTranscript && (
+              <div className="natural-text">
+                <span>Söylenen</span>
+                <strong>{customerTranscript}</strong>
+              </div>
+            )}
             {formMessage && <div className="status-line">{formMessage}</div>}
+          </div>
+        )}
 
+        {request && !savedCustomer && customerStep === "review" && (
+          <form onSubmit={submitCustomer} className="customer-review">
+            {customerTranscript && (
+              <div className="natural-text">
+                <span>Söylenen</span>
+                <strong>{customerTranscript}</strong>
+              </div>
+            )}
             <label htmlFor="customer-id">T.C. kimlik numarası</label>
             <input
               id="customer-id"
@@ -979,10 +1004,17 @@ function CustomerScreen() {
             <label htmlFor="address">Adres</label>
             <textarea id="address" value={address} onChange={(event) => setAddress(event.target.value)} rows={4} />
 
-            <button className="primary wide" disabled={!formReady}>
-              <UserPlus size={16} />
-              Kaydı tamamla
-            </button>
+            <div className="button-row">
+              <button className="primary" disabled={!formReady}>
+                <UserPlus size={16} />
+                Kaydı tamamla
+              </button>
+              <button type="button" onClick={() => setCustomerStep("voice")}>
+                <RotateCcw size={16} />
+                Tekrar söyle
+              </button>
+            </div>
+            {formMessage && <div className="status-line">{formMessage}</div>}
           </form>
         )}
 

@@ -585,12 +585,55 @@ p {
   margin-top: 18px;
 }
 
-.wide {
-  margin-top: 18px;
-  width: 100%;
+.customer-voice-panel {
+  max-width: 760px;
+  width: min(100%, 760px);
 }
 
-.voice-fill-button {
+.customer-voice-panel h1 {
+  font-size: 28px;
+  line-height: 1.1;
+  margin-top: 6px;
+}
+
+.customer-copy {
+  margin: 8px 0 0;
+  max-width: 520px;
+  text-align: left;
+}
+
+.customer-voice-step {
+  margin-top: 22px;
+}
+
+.customer-review {
+  margin-top: 22px;
+}
+
+.natural-text {
+  background: #f8fafc;
+  border: 1px solid #dce3ea;
+  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+  padding: 14px;
+}
+
+.natural-text span {
+  color: #667382;
+  font-size: 12px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.natural-text strong {
+  color: #17202b;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.wide {
   margin-top: 18px;
   width: 100%;
 }
