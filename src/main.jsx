@@ -273,6 +273,23 @@ function useVoiceCapture(onText, onError) {
     }
   }
 
+  function supportedRecordingType() {
+    return [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4",
+      "audio/mpeg"
+    ].find((type) => MediaRecorder.isTypeSupported(type));
+  }
+
+  function recordingFilename(mimeType) {
+    if (mimeType.includes("webm")) return "speech.webm";
+    if (mimeType.includes("mp4")) return "speech.m4a";
+    if (mimeType.includes("mpeg")) return "speech.mp3";
+    if (mimeType.includes("wav")) return "speech.wav";
+    return "speech.audio";
+  }
+
   async function startRecording() {
     if (recording || loading) return;
     pendingStopRef.current = false;
@@ -286,7 +303,7 @@ function useVoiceCapture(onText, onError) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       await startVisualizer(stream);
-      const preferredType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+      const preferredType = supportedRecordingType() || "";
       const recorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined);
       chunksRef.current = [];
 
@@ -297,12 +314,13 @@ function useVoiceCapture(onText, onError) {
       recorder.onstop = async () => {
         cleanupStream();
         setRecording(false);
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        const mimeType = recorder.mimeType || preferredType || "application/octet-stream";
+        const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < minimumAudioBytes) {
           onError("Kayıt çok kısa. Biraz daha uzun basılı tutun.");
           return;
         }
-        await transcribeBlob(blob, "speech.webm");
+        await transcribeBlob(blob, recordingFilename(mimeType));
       };
 
       recorderRef.current = recorder;

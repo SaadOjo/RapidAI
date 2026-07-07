@@ -26,6 +26,7 @@ const defaultLocalWhisperPython =
     : path.join(__dirname, ".venv", "bin", "python");
 const localWhisperPython = process.env.LOCAL_WHISPER_PYTHON || defaultLocalWhisperPython;
 const localWhisperScript = path.join(__dirname, "scripts", "local-whisper.py");
+const audioConvertScript = path.join(__dirname, "scripts", "convert-audio.py");
 
 function getOpenAIClient() {
   if (!process.env.OPENAI_API_KEY) return null;
@@ -130,6 +131,89 @@ function fallbackInterpret(text) {
   };
 }
 
+function audioExtension(file) {
+  const originalExtension = path.extname(file.originalname || "").toLowerCase();
+  if (originalExtension) return originalExtension;
+  const mimetype = file.mimetype || "";
+  if (mimetype.includes("webm")) return ".webm";
+  if (mimetype.includes("mp4")) return ".m4a";
+  if (mimetype.includes("mpeg")) return ".mp3";
+  if (mimetype.includes("wav")) return ".wav";
+  if (mimetype.includes("ogg")) return ".ogg";
+  return ".audio";
+}
+
+function openAIFileName(file) {
+  const extension = audioExtension(file);
+  return `speech${extension}`;
+}
+
+function isOpenAIUnsupportedAudioError(error) {
+  const message = String(error?.message || "");
+  return (
+    error?.status === 400 ||
+    /^400\b/.test(message) ||
+    /corrupted|unsupported|invalid file|file format|audio file/i.test(message)
+  );
+}
+
+async function convertAudioToWav(file) {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sales-audio-convert-"));
+  const inputPath = path.join(tmpDir, `input${audioExtension(file)}`);
+  const outputPath = path.join(tmpDir, "speech.wav");
+
+  try {
+    await fs.writeFile(inputPath, file.buffer);
+    await new Promise((resolve, reject) => {
+      const child = spawn(localWhisperPython, [audioConvertScript, inputPath, outputPath], {
+        env: process.env,
+        cwd: __dirname
+      });
+
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString();
+      });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+
+        const rawError = stderr || stdout || `Audio conversion exited with ${code}`;
+        reject(new Error(rawError.split("\n").slice(-4).join("\n")));
+      });
+    });
+
+    const buffer = await fs.readFile(outputPath);
+    return {
+      buffer,
+      mimetype: "audio/wav",
+      originalname: "speech.wav",
+      size: buffer.length
+    };
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function transcribeWithOpenAI(openai, file) {
+  const apiFile = await toFile(file.buffer, openAIFileName(file), {
+    type: file.mimetype || "application/octet-stream"
+  });
+  return openai.audio.transcriptions.create({
+    file: apiFile,
+    model: process.env.OPENAI_TRANSCRIBE_MODEL || "whisper-1",
+    language: "tr",
+    response_format: "json"
+  });
+}
+
 async function transcribeLocally(file) {
   if (file.size < 2048) {
     throw new Error("Kayıt çok kısa veya boş. Biraz daha uzun basılı tutun.");
@@ -217,17 +301,14 @@ app.post("/api/transcribe", upload.single("audio"), async (req, res) => {
       return;
     }
 
-    const file = await toFile(
-      req.file.buffer,
-      req.file.originalname || "speech.webm",
-      { type: req.file.mimetype || "audio/webm" }
-    );
-    const transcription = await openai.audio.transcriptions.create({
-      file,
-      model: process.env.OPENAI_TRANSCRIBE_MODEL || "whisper-1",
-      language: "tr",
-      response_format: "json"
-    });
+    let transcription;
+    try {
+      transcription = await transcribeWithOpenAI(openai, req.file);
+    } catch (error) {
+      if (!isOpenAIUnsupportedAudioError(error)) throw error;
+      const wavFile = await convertAudioToWav(req.file);
+      transcription = await transcribeWithOpenAI(openai, wavFile);
+    }
 
     res.json({ source: "openai", text: transcription.text || "" });
   } catch (error) {
