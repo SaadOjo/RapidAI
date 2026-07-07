@@ -62,6 +62,7 @@ INTERPRET_PROVIDER=local
 OPENAI_TRANSCRIBE_MODEL=whisper-1
 OPENAI_INTERPRET_MODEL=gpt-4o-mini
 PORT=5173
+HOST=127.0.0.1
 ```
 
 Useful options:
@@ -70,6 +71,7 @@ Useful options:
 - `LOCAL_WHISPER_PYTHON=/path/to/python` if you do not use `.venv/bin/python`
 - `TRANSCRIBE_PROVIDER=openai` to use OpenAI transcription instead of local Whisper
 - `INTERPRET_PROVIDER=openai` to use OpenAI for structured field extraction and fuzzy catalog matching
+- `HOST=0.0.0.0` to allow other devices on the same LAN to access the app
 
 If using OpenAI providers, set:
 
@@ -91,6 +93,35 @@ Then open:
 ```text
 http://127.0.0.1:5173/rep
 ```
+
+## LAN Access
+
+To access the demo from another device on the same Wi-Fi/LAN, set:
+
+```env
+HOST=0.0.0.0
+PORT=5173
+```
+
+Start the app:
+
+```bash
+npm run dev
+```
+
+Find your Mac's LAN IP:
+
+```bash
+ipconfig getifaddr en0
+```
+
+Then open this from the other device:
+
+```text
+http://YOUR_LAN_IP:5173/rep
+```
+
+If it still does not load, allow incoming connections for Node/Codex in macOS Firewall.
 
 ## Notes
 

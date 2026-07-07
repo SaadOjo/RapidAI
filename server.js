@@ -452,6 +452,7 @@ if (process.env.NODE_ENV === "production") {
 }
 
 const port = Number(process.env.PORT || 5173);
-app.listen(port, "127.0.0.1", () => {
-  console.log(`Sales demo running at http://127.0.0.1:${port}`);
+const host = process.env.HOST || "127.0.0.1";
+app.listen(port, host, () => {
+  console.log(`Sales demo running at http://${host}:${port}`);
 });
