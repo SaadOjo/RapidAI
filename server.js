@@ -112,13 +112,63 @@ function extractIdNumber(text) {
   return "";
 }
 
+function splitFullName(name) {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  return {
+    firstName: parts[0] || "",
+    lastName: parts.slice(1).join(" ") || ""
+  };
+}
+
+function extractPhoneNumber(text, idNumber = "") {
+  const labeled = text.match(/(?:telefon|telefonum|gsm|cep(?:\s+telefonu)?|numaram)\s*[:\-]?\s*([\d\s()+-]{10,})/i)?.[1];
+  if (labeled) {
+    const digits = labeled.replace(/\D/g, "");
+    if (digits.length === 10 || digits.length === 11) return digits;
+  }
+
+  const digitGroups = text.match(/[\d\s()+-]{10,}/g) || [];
+  for (const group of digitGroups) {
+    const digits = group.replace(/\D/g, "");
+    if ((digits.length === 10 || digits.length === 11) && digits !== idNumber) return digits;
+  }
+
+  return "";
+}
+
+function extractCustomerAddressFields(text) {
+  const city = text.match(/(?:sehir|şehir)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ\s]+?)(?=\s+(?:ilce|ilçe|mahalle|adres|no)\b|$)/i)?.[1]?.trim() || "";
+  const district = text.match(/(?:ilce|ilçe)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ\s]+?)(?=\s+(?:mahalle|adres|no|sehir|şehir)\b|$)/i)?.[1]?.trim() || "";
+  const neighborhood = text.match(/mahalle\s+([a-zA-ZçğıöşüÇĞİÖŞÜ\s]+?)(?=\s+(?:adres|no|ilce|ilçe|sehir|şehir)\b|$)/i)?.[1]?.trim() || "";
+  const addressLine = text.match(/adres(?:im|ım)?\s+(.+?)(?=\s+no\b|$)/i)?.[1]?.trim() || "";
+  const buildingNo = text.match(/(?:\bno\b|numara(?:m|mız)?|kapı no)\s*:?-?\s*([a-zA-Z0-9/-]+)/i)?.[1]?.trim() || "";
+  const address = [
+    addressLine,
+    buildingNo ? `No: ${buildingNo}` : "",
+    neighborhood ? `${neighborhood} Mah.` : "",
+    district,
+    city
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return { city, district, neighborhood, addressLine, buildingNo, address };
+}
+
 function fallbackInterpret(text, products = []) {
   const idNumber = extractIdNumber(text);
   const name =
     text.match(/(?:ad(?:im|ım)?|ad soyad(?:im|ım)?|isim)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ\s]+?)(?:\s+adres|\s+ables|\s*$)/)
       ?.[1]
       ?.trim() || "";
+  const splitName = splitFullName(name);
+  const phoneNumber = extractPhoneNumber(text, idNumber);
   const address = text.match(/(?:adres|ables)(?:im|ım)?\s+(.+)$/i)?.[1]?.trim() || "";
+  const addressFields = extractCustomerAddressFields(text);
   const selectionNumber = parseSelectionNumber(text);
   const normalizedText = normalizeTurkish(text);
   const matchedProduct =
@@ -137,7 +187,19 @@ function fallbackInterpret(text, products = []) {
     matchedProductCode: matchedProduct?.code || "",
     matchConfidence: matchedProduct ? 0.75 : 0,
     matchReason: matchedProduct ? "Local exact or model match." : "",
-    customer: { idNumber, name, address },
+    customer: {
+      idNumber,
+      firstName: splitName.firstName,
+      lastName: splitName.lastName,
+      name,
+      phoneNumber,
+      city: addressFields.city,
+      district: addressFields.district,
+      neighborhood: addressFields.neighborhood,
+      addressLine: addressFields.addressLine || address,
+      buildingNo: addressFields.buildingNo,
+      address: addressFields.address || address
+    },
     confidence: 0.4
   };
 }
@@ -240,7 +302,7 @@ async function transcribeWithOpenAI(openai, file) {
 }
 
 async function transcribeLocally(file) {
-  if (file.size < 2048) {
+  if (file.size < 256) {
     throw new Error("Kayıt çok kısa veya boş. Biraz daha uzun basılı tutun.");
   }
 
@@ -370,7 +432,7 @@ app.post("/api/interpret", async (req, res) => {
           role: "system",
           content:
             "Türkçe perakende satış asistanı için kısa konuşmaları yapılandır. " +
-            "Sadece söylenen bilgileri çıkar. Eksik alanları boş string veya 0 bırak. " +
+            "Sadece söylenen bilgileri çıkar. Müşteri bilgisinde adı ve soyadı ayrı alanlara koy. Eksik alanları boş string veya 0 bırak. " +
             "Ürün modu için verilen katalogdan en yakın ürünü bul. Kod, marka, model, ekran boyutu, teknoloji, kapasite, devir ve ürün tipi ipuçlarını birlikte değerlendir. " +
             "selectionNumber sadece kullanıcı ekrandaki sonuçlardan birinci/ikinci/üçüncü/dördüncü gibi bir seçenek seçiyorsa dolsun; 55 inç, 120 Hz, 9 kg gibi ürün özelliklerinden selectionNumber çıkarma. " +
             "Belirsizse matchedProductCode boş kalsın ve matchConfidence düşük olsun. Katalogda olmayan ürün kodu uydurma."
@@ -403,10 +465,18 @@ app.post("/api/interpret", async (req, res) => {
                 additionalProperties: false,
                 properties: {
                   idNumber: { type: "string" },
+                  firstName: { type: "string" },
+                  lastName: { type: "string" },
                   name: { type: "string" },
+                  phoneNumber: { type: "string" },
+                  city: { type: "string" },
+                  district: { type: "string" },
+                  neighborhood: { type: "string" },
+                  addressLine: { type: "string" },
+                  buildingNo: { type: "string" },
                   address: { type: "string" }
                 },
-                required: ["idNumber", "name", "address"]
+                required: ["idNumber", "firstName", "lastName", "name", "phoneNumber", "city", "district", "neighborhood", "addressLine", "buildingNo", "address"]
               },
               confidence: { type: "number" }
             },
