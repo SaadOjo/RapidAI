@@ -4,6 +4,7 @@ import multer from "multer";
 import OpenAI, { toFile } from "openai";
 import { createServer as createViteServer } from "vite";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +28,79 @@ const defaultLocalWhisperPython =
 const localWhisperPython = process.env.LOCAL_WHISPER_PYTHON || defaultLocalWhisperPython;
 const localWhisperScript = path.join(__dirname, "scripts", "local-whisper.py");
 const audioConvertScript = path.join(__dirname, "scripts", "convert-audio.py");
+const salesSessions = new Map();
+const terminalSessions = new Map();
+const sessionStreams = new Map();
+const terminalStreams = new Map();
+const terminalDisplayConnections = new Map();
+const sessionTtlMs = 30 * 60 * 1000;
+
+function sanitizeTerminalId(value) {
+  return String(value || "")
+    .replace(/[^a-zA-Z0-9-]/g, "")
+    .slice(0, 80);
+}
+
+function publicSession(session) {
+  if (!session) return null;
+  return {
+    ...session,
+    displayConnected: (terminalDisplayConnections.get(session.terminalId) || 0) > 0
+  };
+}
+
+function writeEvent(response, payload) {
+  response.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+function addStream(collection, key, response) {
+  const streams = collection.get(key) || new Set();
+  streams.add(response);
+  collection.set(key, streams);
+  return () => {
+    streams.delete(response);
+    if (!streams.size) collection.delete(key);
+  };
+}
+
+function broadcastSession(session) {
+  const payload = publicSession(session);
+  for (const response of sessionStreams.get(session.id) || []) writeEvent(response, payload);
+  for (const response of terminalStreams.get(session.terminalId) || []) writeEvent(response, payload);
+}
+
+function createSalesSession(terminalId) {
+  const now = new Date();
+  const session = {
+    id: randomUUID(),
+    terminalId,
+    status: "product_input",
+    product: null,
+    customerLookupId: "",
+    customer: null,
+    displayProgress: "waiting",
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + sessionTtlMs).toISOString()
+  };
+  salesSessions.set(session.id, session);
+  terminalSessions.set(terminalId, session.id);
+  return session;
+}
+
+function currentTerminalSession(terminalId) {
+  const sessionId = terminalSessions.get(terminalId);
+  return sessionId ? salesSessions.get(sessionId) || null : null;
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of salesSessions) {
+    if (new Date(session.expiresAt).getTime() > now) continue;
+    salesSessions.delete(id);
+    if (terminalSessions.get(session.terminalId) === id) terminalSessions.delete(session.terminalId);
+  }
+}, 60_000).unref();
 
 function getOpenAIClient() {
   if (!process.env.OPENAI_API_KEY) return null;
@@ -294,6 +368,121 @@ async function transcribeLocally(file) {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 }
+
+app.post("/api/sales-sessions", (req, res) => {
+  const terminalId = sanitizeTerminalId(req.body?.terminalId);
+  if (!terminalId) {
+    res.status(400).json({ error: "terminalId gerekli." });
+    return;
+  }
+
+  const session = createSalesSession(terminalId);
+  broadcastSession(session);
+  res.status(201).json(publicSession(session));
+});
+
+app.get("/api/sales-sessions/:id", (req, res) => {
+  const session = salesSessions.get(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: "Satış oturumu bulunamadı." });
+    return;
+  }
+  res.json(publicSession(session));
+});
+
+app.patch("/api/sales-sessions/:id", (req, res) => {
+  const session = salesSessions.get(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: "Satış oturumu bulunamadı." });
+    return;
+  }
+
+  const allowedStatuses = new Set([
+    "product_input",
+    "product_confirm",
+    "customer_lookup",
+    "customer_confirm",
+    "customer_onboarding",
+    "customer_review",
+    "customer_complete",
+    "sale_review",
+    "sale_complete"
+  ]);
+  const next = req.body || {};
+  if (allowedStatuses.has(next.status)) session.status = next.status;
+  if (Object.hasOwn(next, "product")) session.product = next.product || null;
+  if (Object.hasOwn(next, "customerLookupId")) {
+    session.customerLookupId = String(next.customerLookupId || "").replace(/\D/g, "").slice(0, 11);
+  }
+  if (Object.hasOwn(next, "customer")) {
+    session.customer = next.customer
+      ? {
+          idNumber: String(next.customer.idNumber || "").replace(/\D/g, "").slice(0, 11),
+          name: String(next.customer.name || "").trim().slice(0, 120),
+          address: String(next.customer.address || "").trim().slice(0, 500)
+        }
+      : null;
+  }
+  if (typeof next.displayProgress === "string") {
+    session.displayProgress = next.displayProgress.slice(0, 40);
+  }
+  if (next.status === "sale_complete") {
+    session.customerLookupId = "";
+    session.customer = null;
+  }
+  session.updatedAt = new Date().toISOString();
+  session.expiresAt = new Date(Date.now() + sessionTtlMs).toISOString();
+  broadcastSession(session);
+  res.json(publicSession(session));
+});
+
+app.get("/api/sales-sessions/:id/events", (req, res) => {
+  const session = salesSessions.get(req.params.id);
+  if (!session) {
+    res.status(404).end();
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders();
+  const remove = addStream(sessionStreams, session.id, res);
+  writeEvent(res, publicSession(session));
+  req.on("close", remove);
+});
+
+app.get("/api/terminals/:terminalId/current", (req, res) => {
+  const terminalId = sanitizeTerminalId(req.params.terminalId);
+  res.json(publicSession(currentTerminalSession(terminalId)));
+});
+
+app.get("/api/terminals/:terminalId/events", (req, res) => {
+  const terminalId = sanitizeTerminalId(req.params.terminalId);
+  if (!terminalId) {
+    res.status(400).end();
+    return;
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders();
+  const removeStream = addStream(terminalStreams, terminalId, res);
+  terminalDisplayConnections.set(terminalId, (terminalDisplayConnections.get(terminalId) || 0) + 1);
+  const session = currentTerminalSession(terminalId);
+  writeEvent(res, publicSession(session));
+  if (session) broadcastSession(session);
+
+  req.on("close", () => {
+    removeStream();
+    const count = Math.max(0, (terminalDisplayConnections.get(terminalId) || 1) - 1);
+    if (count) terminalDisplayConnections.set(terminalId, count);
+    else terminalDisplayConnections.delete(terminalId);
+    const current = currentTerminalSession(terminalId);
+    if (current) broadcastSession(current);
+  });
+});
 
 app.get("/api/health", (_req, res) => {
   res.json({

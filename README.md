@@ -2,10 +2,12 @@
 
 Minimal Turkish voice-first sales assistant demo for a retail sales representative.
 
-The demo has two screens:
+The demo has two paired screens:
 
 - Sales representative: `http://127.0.0.1:5173/rep`
 - Customer onboarding: `http://127.0.0.1:5173/customer`
+
+Open the customer screen from the link in the representative header. The link includes the terminal pairing ID, and both screens receive live sale-session updates from the server.
 
 Default mode uses local Whisper for Turkish speech-to-text and local deterministic parsing for form/product fields. No OpenAI API key is required for the default setup.
 
@@ -126,6 +128,9 @@ If it still does not load, allow incoming connections for Node/Codex in macOS Fi
 ## Notes
 
 - The local parser can extract product selection numbers and basic customer fields from Turkish text.
+- Sale progress and customer-screen status use temporary server-side sessions rather than browser-only handoff state.
+- Temporary sale sessions expire after 30 minutes, and identity/customer fields are removed when the sale is confirmed.
 - With `INTERPRET_PROVIDER=openai`, product utterances are matched against the current catalog using code, brand, model, product type, and specs such as size, capacity, panel type, and refresh rate.
 - Microphone capture works best in Chrome or Safari opened directly, not embedded browser views.
+- Browsers require HTTPS for microphone access on most LAN addresses. `localhost` is the development exception.
 - Local Whisper can be slow on first run because it downloads and loads the model.
