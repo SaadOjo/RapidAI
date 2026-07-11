@@ -413,6 +413,27 @@ p {
   padding: 11px 13px;
 }
 
+.spoken-identity {
+  border-bottom: 1px solid #d9dfe1;
+  border-top: 1px solid #d9dfe1;
+  display: grid;
+  gap: 6px;
+  margin-top: 20px;
+  padding: 15px 0;
+}
+
+.spoken-identity span {
+  color: #68767b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.spoken-identity strong {
+  color: #1b2428;
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
 .text-action {
   background: transparent;
   border-color: transparent;

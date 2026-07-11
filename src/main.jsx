@@ -153,6 +153,13 @@ function maskId(value) {
   return `${"•".repeat(Math.max(0, digits.length - 4))}${digits.slice(-4)}`;
 }
 
+function formatIdentityDigits(value) {
+  const digits = String(value || "").replace(/\D/g, "").slice(0, 11);
+  return [digits.slice(0, 3), digits.slice(3, 6), digits.slice(6, 9), digits.slice(9, 11)]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function formatRecordingTime(milliseconds) {
   const seconds = Math.floor(milliseconds / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -670,6 +677,7 @@ function RepScreen() {
 
   async function cancelOnboarding() {
     setCustomer(null);
+    setTranscript("");
     setMessage("");
     setStep("customer_id");
     await patchSession({ status: "customer_lookup", customer: null, displayProgress: "waiting" });
@@ -695,9 +703,28 @@ function RepScreen() {
   }
 
   async function continueToCustomer() {
+    setTranscript("");
     setMessage("");
     setStep("customer_id");
     await patchSession({ status: "customer_lookup" });
+  }
+
+  async function retryProduct() {
+    setStep("product_input");
+    setTranscript("");
+    setMatches([]);
+    setSelectedProduct(null);
+    setMessage("");
+    setProductText("");
+    await patchSession({ status: "product_input", product: null });
+  }
+
+  async function retryCustomerId() {
+    setCustomerId("");
+    setCustomer(null);
+    setTranscript("");
+    setMessage("");
+    await patchSession({ status: "customer_lookup", customerLookupId: "", customer: null });
   }
 
   async function reviewExistingCustomer() {
@@ -709,6 +736,8 @@ function RepScreen() {
     setStep("customer_id");
     setCustomer(null);
     setCustomerId("");
+    setTranscript("");
+    setMessage("");
     await patchSession({ status: "customer_lookup", customer: null, customerLookupId: "" });
   }
 
@@ -750,6 +779,7 @@ function RepScreen() {
             <HoldToTalk voice={repVoice} idleText="Basılı tut konuş" activeText="Bırakınca işlenecek" />
             {transcript && <Transcript text={transcript} />}
             {message && <StatusMessage message={message} />}
+            {transcript && <button className="text-action" onClick={retryProduct}><RotateCcw size={17} /> Tekrar söyle</button>}
             {productTextMode ? (
               <form className="inline-entry" onSubmit={submitProductText}>
                 <label htmlFor="product-code">Ürün kodu veya model</label>
@@ -772,7 +802,7 @@ function RepScreen() {
             {transcript && <Transcript text={transcript} />}
             <ProductResults matches={matches} selectedProduct={selectedProduct} onSelect={selectProduct} />
             <HoldToTalk voice={repVoice} idleText="Basılı tut, numarayı söyle" activeText="Bırakınca seçilecek" compact />
-            <button className="text-action" onClick={() => setStep("product_input")}><ArrowLeft size={17} /> Baştan söyle</button>
+            <button className="text-action" onClick={retryProduct}><ArrowLeft size={17} /> Baştan söyle</button>
           </div>
         )}
 
@@ -784,7 +814,7 @@ function RepScreen() {
             <ProductCard product={selectedProduct} />
             <div className="stage-actions">
               <button className="primary" onClick={continueToCustomer}><Check size={16} /> Doğru, devam et</button>
-              <button onClick={() => setStep("product_input")}><RotateCcw size={16} /> Tekrar söyle</button>
+              <button onClick={retryProduct}><RotateCcw size={16} /> Tekrar söyle</button>
             </div>
           </div>
         )}
@@ -800,7 +830,15 @@ function RepScreen() {
               <button className="primary" onClick={() => checkCustomer()} disabled={customerId.length < 11}><Search size={18} /> Kontrol et</button>
             </div>
             <HoldToTalk voice={repVoice} idleText="Basılı tut, kimliği söyle" activeText="Bırakınca kontrol edilecek" compact />
+            {transcript && <Transcript text={transcript} />}
+            {customerId && (
+              <div className="spoken-identity" aria-live="polite">
+                <span>{transcript ? "Algılanan kimlik numarası" : "Girilen kimlik numarası"}</span>
+                <strong>{formatIdentityDigits(customerId)}</strong>
+              </div>
+            )}
             {message && <StatusMessage message={message} />}
+            {transcript && <button className="text-action" onClick={retryCustomerId}><RotateCcw size={17} /> Tekrar söyle</button>}
           </div>
         )}
 
