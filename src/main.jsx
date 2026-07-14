@@ -9,7 +9,9 @@ import {
   Mic,
   Monitor,
   RotateCcw,
+  Save,
   Search,
+  Tag,
   UserPlus,
   X
 } from "lucide-react";
@@ -174,6 +176,107 @@ function loadCustomers() {
 
 function saveCustomers(customers) {
   localStorage.setItem("customers", JSON.stringify(customers));
+}
+
+const discountOptions = [
+  { id: "discount-5", label: "%5 indirim", percent: -5 },
+  { id: "discount-10", label: "%10 indirim", percent: -10 },
+  { id: "discount-15", label: "%15 indirim", percent: -15 },
+  { id: "discount-20", label: "%20 indirim", percent: -20 }
+];
+
+const increaseOptions = [
+  { id: "increase-5", label: "+%5 artış", percent: 5 },
+  { id: "increase-10", label: "+%10 artış", percent: 10 },
+  { id: "increase-15", label: "+%15 artış", percent: 15 },
+  { id: "increase-20", label: "+%20 artış", percent: 20 }
+];
+
+const labelSizePresets = [
+  { id: "small", label: "Küçük", meta: '2.13\" · 250 × 122 px', width: 250, height: 122 },
+  { id: "medium", label: "Orta", meta: '2.9\" · 296 × 128 px', width: 296, height: 128 },
+  { id: "large", label: "Büyük", meta: '4.2\" · 400 × 300 px', width: 400, height: 300 }
+];
+
+function roundMoney(value) {
+  const numeric = Number(String(value || "").replace(/[^\d.-]/g, ""));
+  return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric)) : 0;
+}
+
+function buildInstallmentPlan(price) {
+  const amount = roundMoney(price);
+  return {
+    installment3: Math.ceil(amount / 3),
+    installment6: Math.ceil(amount / 6),
+    installment9: Math.ceil(amount / 9)
+  };
+}
+
+function getLabelSizePreset(id) {
+  return labelSizePresets.find((preset) => preset.id === id) || labelSizePresets[1];
+}
+
+function buildDefaultLabelTemplate(product) {
+  const listPrice = roundMoney(product.price);
+  return {
+    productId: product.id,
+    productName: product.name,
+    code: product.code,
+    title: "",
+    subtitle: `${product.category} · ${product.model}`,
+    badge: "",
+    sizePresetId: "medium",
+    listPrice,
+    salePrice: listPrice,
+    note: "3, 6 ve 9 taksit seçenekleri geçerlidir.",
+    adjustmentId: "none",
+    ...buildInstallmentPlan(listPrice)
+  };
+}
+
+function normalizeLabelTemplate(template, product) {
+  const fallback = buildDefaultLabelTemplate(product);
+  const salePrice = roundMoney(template?.salePrice ?? template?.price ?? fallback.salePrice);
+  const listPrice = roundMoney(template?.listPrice ?? fallback.listPrice);
+
+  return {
+    ...fallback,
+    ...template,
+    productId: product.id,
+    productName: template?.productName || product.name,
+    code: template?.code || product.code,
+    title: template?.title || "",
+    subtitle: template?.subtitle || fallback.subtitle,
+    badge: template?.badge || "",
+    sizePresetId: template?.sizePresetId || fallback.sizePresetId,
+    note: template?.note ?? fallback.note,
+    listPrice,
+    salePrice,
+    installment3: roundMoney(template?.installment3 ?? buildInstallmentPlan(salePrice).installment3),
+    installment6: roundMoney(template?.installment6 ?? buildInstallmentPlan(salePrice).installment6),
+    installment9: roundMoney(template?.installment9 ?? buildInstallmentPlan(salePrice).installment9),
+    adjustmentId: template?.adjustmentId || "none"
+  };
+}
+
+function loadLabelTemplates() {
+  try {
+    return JSON.parse(localStorage.getItem("productLabelTemplates") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLabelTemplates(templates) {
+  localStorage.setItem("productLabelTemplates", JSON.stringify(templates));
+}
+
+function getAdjustmentOption(id) {
+  return [...discountOptions, ...increaseOptions].find((option) => option.id === id) || null;
+}
+
+function applyAdjustment(listPrice, percent) {
+  return roundMoney(roundMoney(listPrice) * (1 + percent / 100));
 }
 
 function scoreProduct(product, command) {
@@ -479,7 +582,24 @@ function useVoiceCapture(onText, onError) {
 
 function App() {
   const path = window.location.pathname;
-  return path.startsWith("/customer") ? <CustomerScreen /> : <RepScreen />;
+  if (path.startsWith("/customer")) return <CustomerScreen />;
+  if (path.startsWith("/rep/labels")) return <LabelWorkspace />;
+  return <RepScreen />;
+}
+
+function RepNavigation({ active }) {
+  return (
+    <nav className="rep-navigation" aria-label="Temsilci araçları">
+      <a className={active === "sales" ? "active" : ""} href="/rep" title="Satış">
+        <Mic size={15} />
+        Satış
+      </a>
+      <a className={active === "labels" ? "active" : ""} href="/rep/labels" title="Etiketler">
+        <Tag size={15} />
+        Etiketler
+      </a>
+    </nav>
+  );
 }
 
 function RepScreen() {
@@ -756,9 +876,12 @@ function RepScreen() {
     <main className="app-shell">
       <header className="app-header">
         <div className="app-header-inner">
-          <div className="brand-lockup">
-            <span className="brand-mark">R</span>
-            <div><strong>RapidAI</strong><span>Satış terminali</span></div>
+          <div className="app-header-primary">
+            <div className="brand-lockup">
+              <span className="brand-mark">R</span>
+              <div><strong>RapidAI</strong><span>Satış terminali</span></div>
+            </div>
+            <RepNavigation active="sales" />
           </div>
           <a className={`display-status ${session?.displayConnected ? "connected" : ""}`} href={customerDisplayUrl} target="_blank" rel="noreferrer">
             <span className="connection-dot" /><Monitor size={17} />
@@ -1132,6 +1255,525 @@ function Summary({ selectedProduct, customer }) {
         <span>Tutar</span>
         <strong>{selectedProduct ? formatPrice(selectedProduct.price) : "-"}</strong>
       </div>
+    </div>
+  );
+}
+
+function LabelWorkspace() {
+  return (
+    <main className="app-shell label-shell">
+      <header className="app-header label-app-header">
+        <div className="app-header-inner">
+          <div className="app-header-primary">
+            <div className="brand-lockup">
+              <span className="brand-mark">R</span>
+              <div><strong>RapidAI</strong><span>Satış terminali</span></div>
+            </div>
+            <RepNavigation active="labels" />
+          </div>
+        </div>
+      </header>
+
+      <section className="label-workspace">
+        <div className="label-page-heading">
+          <div>
+            <p className="stage-label">Etiket yönetimi</p>
+            <h1>Ürün etiketleri</h1>
+          </div>
+          <span>{products.length} ürün</span>
+        </div>
+        <LabelManagementScreen />
+      </section>
+    </main>
+  );
+}
+
+function LabelManagementScreen() {
+  const [savedTemplates, setSavedTemplates] = useState(loadLabelTemplates);
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [draft, setDraft] = useState(null);
+  const [message, setMessage] = useState("");
+  const [brandFilter, setBrandFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [bulkAdjustmentId, setBulkAdjustmentId] = useState("");
+  const [customDiscountAmount, setCustomDiscountAmount] = useState("");
+  const [customDiscountMode, setCustomDiscountMode] = useState("percent");
+  const [customIncreaseAmount, setCustomIncreaseAmount] = useState("");
+  const [customIncreaseMode, setCustomIncreaseMode] = useState("percent");
+
+  const brandOptions = [...new Set(products.map((product) => product.brand))];
+  const categoryOptions = [...new Set(products.map((product) => product.category))];
+  const filteredProducts = products.filter((product) => {
+    if (brandFilter && product.brand !== brandFilter) return false;
+    if (categoryFilter && product.category !== categoryFilter) return false;
+    if (!searchQuery.trim()) return true;
+    const query = normalize(searchQuery);
+    return normalize(`${product.name} ${product.code} ${product.brand} ${product.category} ${product.model}`).includes(query);
+  });
+
+  const selectedProduct = products.find((product) => product.id === selectedProductId) || null;
+  const savedTemplate = selectedProduct
+    ? normalizeLabelTemplate(savedTemplates[selectedProduct.id], selectedProduct)
+    : null;
+  const activeSizePreset = getLabelSizePreset(draft?.sizePresetId);
+  const selectedDiscountOption = discountOptions.find((option) => option.id === bulkAdjustmentId) || null;
+  const selectedIncreaseOption = increaseOptions.find((option) => option.id === bulkAdjustmentId) || null;
+  const isDirty = Boolean(selectedProduct && draft && JSON.stringify(draft) !== JSON.stringify(savedTemplate));
+
+  useEffect(() => {
+    if (!selectedProduct) {
+      setDraft(null);
+      return;
+    }
+    setDraft(normalizeLabelTemplate(savedTemplates[selectedProduct.id], selectedProduct));
+    setMessage("");
+  }, [selectedProductId]);
+
+  function persistTemplate(productId, updater, successMessage = "") {
+    const product = products.find((item) => item.id === productId);
+    if (!product) return;
+    const current = normalizeLabelTemplate(savedTemplates[productId], product);
+    const updated = typeof updater === "function" ? updater(current) : updater;
+    const normalized = normalizeLabelTemplate(updated, product);
+    const nextTemplates = { ...savedTemplates, [productId]: normalized };
+    setSavedTemplates(nextTemplates);
+    saveLabelTemplates(nextTemplates);
+    if (selectedProductId === productId) setDraft(normalized);
+    if (successMessage) setMessage(successMessage);
+  }
+
+  function updateDraftField(key, value) {
+    setDraft((current) => {
+      if (!current) return current;
+      if (key === "salePrice") {
+        const salePrice = roundMoney(value);
+        return { ...current, salePrice, adjustmentId: "custom", ...buildInstallmentPlan(salePrice) };
+      }
+      if (key === "listPrice") {
+        const listPrice = roundMoney(value);
+        const option = getAdjustmentOption(current.adjustmentId);
+        if (option) {
+          const salePrice = applyAdjustment(listPrice, option.percent);
+          return { ...current, listPrice, salePrice, ...buildInstallmentPlan(salePrice) };
+        }
+        if (current.salePrice === current.listPrice) {
+          return { ...current, listPrice, salePrice: listPrice, ...buildInstallmentPlan(listPrice) };
+        }
+        return { ...current, listPrice };
+      }
+      if (["installment3", "installment6", "installment9"].includes(key)) {
+        return { ...current, [key]: roundMoney(value), adjustmentId: "custom" };
+      }
+      return { ...current, [key]: value };
+    });
+    setMessage("");
+  }
+
+  function updateQuickPrice(productId, value) {
+    const salePrice = roundMoney(value);
+    persistTemplate(productId, (current) => ({
+      ...current,
+      salePrice,
+      adjustmentId: "custom",
+      ...buildInstallmentPlan(salePrice)
+    }));
+  }
+
+  function applyPriceOption(option) {
+    setDraft((current) => {
+      if (!current) return current;
+      const salePrice = applyAdjustment(current.listPrice, option.percent);
+      return { ...current, salePrice, adjustmentId: option.id, ...buildInstallmentPlan(salePrice) };
+    });
+    setMessage("");
+  }
+
+  function commitBulkUpdate(update, successMessage) {
+    if (!filteredProducts.length) return;
+    const nextTemplates = { ...savedTemplates };
+    for (const product of filteredProducts) {
+      const current = normalizeLabelTemplate(nextTemplates[product.id], product);
+      nextTemplates[product.id] = normalizeLabelTemplate(update(current), product);
+    }
+    setSavedTemplates(nextTemplates);
+    saveLabelTemplates(nextTemplates);
+    if (selectedProductId && nextTemplates[selectedProductId]) setDraft(nextTemplates[selectedProductId]);
+    setMessage(successMessage);
+  }
+
+  function applyBulkOption(option) {
+    if (!option) return;
+    commitBulkUpdate((current) => {
+      const salePrice = applyAdjustment(current.listPrice, option.percent);
+      return { ...current, salePrice, adjustmentId: option.id, ...buildInstallmentPlan(salePrice) };
+    }, `${filteredProducts.length} ürüne ${option.label.toLocaleLowerCase("tr-TR")} uygulandı.`);
+  }
+
+  function applyCustomBulkAdjustment(direction, mode, rawAmount) {
+    const amount = roundMoney(rawAmount);
+    if (!amount) return;
+    commitBulkUpdate((current) => {
+      const delta = mode === "percent" ? current.listPrice * (amount / 100) : amount;
+      const salePrice = roundMoney(current.listPrice + (direction === "discount" ? -delta : delta));
+      return {
+        ...current,
+        salePrice,
+        adjustmentId: `custom-${direction}-${mode}-${amount}`,
+        ...buildInstallmentPlan(salePrice)
+      };
+    }, `${filteredProducts.length} ürüne ${amount} ${mode === "percent" ? "%" : "TL"} ${direction === "discount" ? "indirim" : "artış"} uygulandı.`);
+  }
+
+  function saveTemplate() {
+    if (!selectedProduct || !draft) return;
+    persistTemplate(selectedProduct.id, draft, "Etiket kaydedildi.");
+  }
+
+  function resetDraft() {
+    if (!selectedProduct) return;
+    setDraft(normalizeLabelTemplate(savedTemplates[selectedProduct.id], selectedProduct));
+    setMessage("");
+  }
+
+  function resetToBasePrice() {
+    setDraft((current) => current ? {
+      ...current,
+      salePrice: current.listPrice,
+      adjustmentId: "none",
+      ...buildInstallmentPlan(current.listPrice)
+    } : current);
+    setMessage("");
+  }
+
+  return (
+    <div className={`labels-layout ${selectedProduct ? "is-detail" : ""}`}>
+      <aside className="label-product-panel">
+        <div className="label-panel-title">
+          <strong>Ürünler</strong>
+          <span>{filteredProducts.length}</span>
+        </div>
+        <input
+          className="label-product-search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Kod veya ürün ara"
+          aria-label="Ürün ara"
+        />
+        <div className="label-product-list">
+          {filteredProducts.map((product) => (
+            <button
+              type="button"
+              key={product.id}
+              className={`label-product-option ${selectedProductId === product.id ? "active" : ""}`}
+              onClick={() => setSelectedProductId(product.id)}
+            >
+              <strong>{product.name}</strong>
+              <small>{product.code}</small>
+            </button>
+          ))}
+          {!filteredProducts.length && <div className="label-empty">Ürün bulunamadı.</div>}
+        </div>
+      </aside>
+
+      <section className="label-main-panel">
+        {!selectedProduct && (
+          <div className="label-overview">
+            <section className="label-section label-bulk-section">
+              <div className="label-section-heading">
+                <div>
+                  <p className="stage-label">Toplu işlem</p>
+                  <h2>Fiyatları düzenle</h2>
+                </div>
+                <strong>{filteredProducts.length} ürün</strong>
+              </div>
+
+              <div className="label-filter-grid">
+                <div>
+                  <label htmlFor="brand-filter">Marka</label>
+                  <select id="brand-filter" value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
+                    <option value="">Tüm markalar</option>
+                    {brandOptions.map((brand) => <option key={brand} value={brand}>{brand}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="category-filter">Ürün grubu</label>
+                  <select id="category-filter" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+                    <option value="">Tüm ürün grupları</option>
+                    {categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="label-adjustment-columns">
+                <div className="label-adjustment-group">
+                  <h3>İndirim</h3>
+                  <div className="label-adjustment-options">
+                    {discountOptions.map((option) => (
+                      <button
+                        type="button"
+                        key={option.id}
+                        className={bulkAdjustmentId === option.id ? "active" : ""}
+                        onClick={() => setBulkAdjustmentId(option.id)}
+                      >
+                        %{Math.abs(option.percent)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="label-custom-adjustment">
+                    <input
+                      inputMode="decimal"
+                      value={customDiscountAmount}
+                      onChange={(event) => setCustomDiscountAmount(event.target.value.replace(/[^\d.]/g, ""))}
+                      placeholder="Özel"
+                      aria-label="Özel indirim"
+                    />
+                    <select value={customDiscountMode} onChange={(event) => setCustomDiscountMode(event.target.value)} aria-label="İndirim türü">
+                      <option value="percent">%</option>
+                      <option value="fixed">TL</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={!filteredProducts.length || (!selectedDiscountOption && !customDiscountAmount)}
+                      onClick={() => selectedDiscountOption ? applyBulkOption(selectedDiscountOption) : applyCustomBulkAdjustment("discount", customDiscountMode, customDiscountAmount)}
+                    >
+                      Uygula
+                    </button>
+                  </div>
+                </div>
+
+                <div className="label-adjustment-group">
+                  <h3>Artış</h3>
+                  <div className="label-adjustment-options">
+                    {increaseOptions.map((option) => (
+                      <button
+                        type="button"
+                        key={option.id}
+                        className={bulkAdjustmentId === option.id ? "active" : ""}
+                        onClick={() => setBulkAdjustmentId(option.id)}
+                      >
+                        +%{option.percent}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="label-custom-adjustment">
+                    <input
+                      inputMode="decimal"
+                      value={customIncreaseAmount}
+                      onChange={(event) => setCustomIncreaseAmount(event.target.value.replace(/[^\d.]/g, ""))}
+                      placeholder="Özel"
+                      aria-label="Özel artış"
+                    />
+                    <select value={customIncreaseMode} onChange={(event) => setCustomIncreaseMode(event.target.value)} aria-label="Artış türü">
+                      <option value="percent">%</option>
+                      <option value="fixed">TL</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={!filteredProducts.length || (!selectedIncreaseOption && !customIncreaseAmount)}
+                      onClick={() => selectedIncreaseOption ? applyBulkOption(selectedIncreaseOption) : applyCustomBulkAdjustment("increase", customIncreaseMode, customIncreaseAmount)}
+                    >
+                      Uygula
+                    </button>
+                  </div>
+                </div>
+              </div>
+              {message && <StatusMessage message={message} />}
+            </section>
+
+            <section className="label-section">
+              <div className="label-section-heading">
+                <div>
+                  <p className="stage-label">Ürün bazında</p>
+                  <h2>Etiket fiyatları</h2>
+                </div>
+              </div>
+              <div className="label-price-list">
+                {filteredProducts.map((product) => {
+                  const template = normalizeLabelTemplate(savedTemplates[product.id], product);
+                  return (
+                    <div className="label-price-row" key={product.id}>
+                      <div>
+                        <strong>{product.name}</strong>
+                        <small>{product.code}</small>
+                      </div>
+                      <span>{formatPrice(template.listPrice)}</span>
+                      <div className="label-price-input">
+                        <input
+                          inputMode="numeric"
+                          value={template.salePrice}
+                          onChange={(event) => updateQuickPrice(product.id, event.target.value)}
+                          aria-label={`${product.name} etiket fiyatı`}
+                        />
+                        <span>TL</span>
+                      </div>
+                      <button type="button" onClick={() => setSelectedProductId(product.id)}>Düzenle</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {selectedProduct && draft && (
+          <div className="label-detail">
+            <div className="label-detail-toolbar">
+              <button type="button" className="label-back-button" onClick={() => setSelectedProductId("")}>
+                <ArrowLeft size={17} /> Ürün listesi
+              </button>
+              <div>
+                <strong>{selectedProduct.name}</strong>
+                <span>{selectedProduct.code}</span>
+              </div>
+            </div>
+
+            <div className="label-editor-grid">
+              <div className="label-editor-fields">
+                <section className="label-section">
+                  <div className="label-section-heading compact">
+                    <div><p className="stage-label">İçerik</p><h2>Etiket metinleri</h2></div>
+                  </div>
+                  <div className="label-field-grid">
+                    <div>
+                      <label htmlFor="label-product-name">Ürün adı</label>
+                      <input id="label-product-name" value={draft.productName} onChange={(event) => updateDraftField("productName", event.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="label-code">Ürün kodu</label>
+                      <input id="label-code" value={draft.code} onChange={(event) => updateDraftField("code", event.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="label-title">Üst başlık</label>
+                      <input id="label-title" value={draft.title} onChange={(event) => updateDraftField("title", event.target.value)} placeholder="Örn. Haftanın ürünü" />
+                    </div>
+                    <div>
+                      <label htmlFor="label-badge">Rozet</label>
+                      <input id="label-badge" value={draft.badge} onChange={(event) => updateDraftField("badge", event.target.value)} placeholder="Örn. Yeni" />
+                    </div>
+                  </div>
+                  <label htmlFor="label-subtitle">Alt başlık</label>
+                  <input id="label-subtitle" value={draft.subtitle} onChange={(event) => updateDraftField("subtitle", event.target.value)} />
+                  <label htmlFor="label-note">Etiket notu</label>
+                  <textarea id="label-note" rows={3} value={draft.note} onChange={(event) => updateDraftField("note", event.target.value)} />
+                </section>
+
+                <section className="label-section">
+                  <div className="label-section-heading compact">
+                    <div><p className="stage-label">Format</p><h2>Boyut ve fiyat</h2></div>
+                  </div>
+                  <div className="label-size-options">
+                    {labelSizePresets.map((preset) => (
+                      <button
+                        type="button"
+                        key={preset.id}
+                        className={draft.sizePresetId === preset.id ? "active" : ""}
+                        onClick={() => updateDraftField("sizePresetId", preset.id)}
+                      >
+                        <strong>{preset.label}</strong>
+                        <small>{preset.meta}</small>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="label-field-grid">
+                    <div>
+                      <label htmlFor="list-price">Liste fiyatı</label>
+                      <input id="list-price" inputMode="numeric" value={draft.listPrice} onChange={(event) => updateDraftField("listPrice", event.target.value)} />
+                    </div>
+                    <div>
+                      <label htmlFor="sale-price">Etiket fiyatı</label>
+                      <input id="sale-price" inputMode="numeric" value={draft.salePrice} onChange={(event) => updateDraftField("salePrice", event.target.value)} />
+                    </div>
+                  </div>
+                  <div className="label-adjustment-options detail-options">
+                    {[...discountOptions, ...increaseOptions].map((option) => (
+                      <button
+                        type="button"
+                        key={option.id}
+                        className={draft.adjustmentId === option.id ? "active" : ""}
+                        onClick={() => applyPriceOption(option)}
+                      >
+                        {option.percent > 0 ? `+%${option.percent}` : `%${Math.abs(option.percent)}`}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="label-section">
+                  <div className="label-section-heading compact">
+                    <div><p className="stage-label">Ödeme</p><h2>Taksit tutarları</h2></div>
+                  </div>
+                  <div className="label-field-grid triple">
+                    {[3, 6, 9].map((count) => (
+                      <div key={count}>
+                        <label htmlFor={`installment-${count}`}>{count} taksit</label>
+                        <input
+                          id={`installment-${count}`}
+                          inputMode="numeric"
+                          value={draft[`installment${count}`]}
+                          onChange={(event) => updateDraftField(`installment${count}`, event.target.value)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+
+              <aside className="label-preview-column">
+                <div className="label-preview-heading">
+                  <div><p className="stage-label">Canlı önizleme</p><strong>{activeSizePreset.label}</strong></div>
+                  <span>{activeSizePreset.meta}</span>
+                </div>
+
+                <div
+                  className={`eink-label-preview label-size-${activeSizePreset.id}`}
+                  style={{ aspectRatio: `${activeSizePreset.width} / ${activeSizePreset.height}` }}
+                >
+                  <div className="label-preview-header">
+                    <div>
+                      {draft.title && <p className="label-preview-eyebrow">{draft.title}</p>}
+                      {draft.badge && <span className="label-preview-badge">{draft.badge}</span>}
+                    </div>
+                    <span className="label-preview-code">{draft.code}</span>
+                  </div>
+                  <div className="label-preview-product">
+                    <h3>{draft.productName}</h3>
+                    <p>{draft.subtitle}</p>
+                  </div>
+                  <div className="label-preview-price">
+                    {draft.salePrice !== draft.listPrice && <span>{formatPrice(draft.listPrice)}</span>}
+                    <strong>{formatPrice(draft.salePrice)}</strong>
+                  </div>
+                  <div className="label-preview-installments">
+                    {[3, 6, 9].map((count) => (
+                      <div key={count}>
+                        <span>{count} taksit</span>
+                        <strong>{formatPrice(draft[`installment${count}`])}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  {draft.note.trim() && <p className="label-preview-note">{draft.note}</p>}
+                </div>
+
+                <div className="label-save-actions">
+                  <button type="button" className="primary" onClick={saveTemplate} disabled={!isDirty}>
+                    <Save size={17} /> Etiketi kaydet
+                  </button>
+                  <button type="button" onClick={resetDraft} disabled={!isDirty}>
+                    <RotateCcw size={17} /> Değişiklikleri geri al
+                  </button>
+                  <button type="button" className="text-action" onClick={resetToBasePrice}>
+                    Liste fiyatına dön
+                  </button>
+                </div>
+                {message && <StatusMessage message={message} />}
+              </aside>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
