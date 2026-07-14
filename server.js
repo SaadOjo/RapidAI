@@ -307,7 +307,7 @@ async function transcribeLocally(file) {
   }
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sales-audio-"));
-  const extension = file.mimetype?.includes("webm") ? ".webm" : ".audio";
+  const extension = audioExtension(file);
   const audioPath = path.join(tmpDir, `speech${extension}`);
 
   try {
@@ -377,7 +377,13 @@ app.post("/api/transcribe", upload.single("audio"), async (req, res) => {
 
   try {
     if (process.env.TRANSCRIBE_PROVIDER !== "openai") {
-      const localResult = await transcribeLocally(req.file);
+      let localResult;
+      try {
+        localResult = await transcribeLocally(req.file);
+      } catch (error) {
+        const wavFile = await convertAudioToWav(req.file);
+        localResult = await transcribeLocally(wavFile);
+      }
       res.json({ source: "local_whisper", text: localResult.text || "" });
       return;
     }

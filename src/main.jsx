@@ -10,7 +10,8 @@ import {
   Search,
   Send,
   Tag,
-  UserPlus
+  UserPlus,
+  Users
 } from "lucide-react";
 import "./styles.css";
 
@@ -208,6 +209,44 @@ function loadCustomers() {
 
 function saveCustomers(customers) {
   localStorage.setItem("customers", JSON.stringify(customers.map(normalizeCustomer)));
+}
+
+const seedDirectoryCustomers = [
+  {
+    idNumber: "98765432109",
+    firstName: "Mehmet",
+    lastName: "Demir",
+    shopCustomer: false
+  },
+  {
+    idNumber: "45678912340",
+    firstName: "Elif",
+    lastName: "Kaya",
+    shopCustomer: false
+  },
+  {
+    idNumber: "56789123401",
+    firstName: "Can",
+    lastName: "Aydın",
+    shopCustomer: false
+  }
+];
+
+function buildCustomerDirectory(shopCustomers) {
+  const directory = new Map();
+
+  seedDirectoryCustomers.forEach((customer) => {
+    const normalized = normalizeCustomer(customer);
+    directory.set(normalized.idNumber, normalized);
+  });
+
+  shopCustomers.forEach((customer) => {
+    const normalized = normalizeCustomer({ ...customer, shopCustomer: true });
+    const existing = directory.get(normalized.idNumber) || {};
+    directory.set(normalized.idNumber, { ...existing, ...normalized, shopCustomer: true });
+  });
+
+  return Array.from(directory.values()).sort((a, b) => formatCustomerName(a).localeCompare(formatCustomerName(b), "tr"));
 }
 
 const discountOptions = [
@@ -489,21 +528,14 @@ function useVoiceCapture(onText, onError) {
     const audioContext = new AudioContextClass();
     const analyser = audioContext.createAnalyser();
     const source = audioContext.createMediaStreamSource(stream);
-    const gain = audioContext.createGain();
-    gain.gain.value = 0;
 
-    analyser.fftSize = 512;
-    analyser.smoothingTimeConstant = 0.88;
-    analyser.minDecibels = -90;
-    analyser.maxDecibels = -10;
-
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.82;
     source.connect(analyser);
-    analyser.connect(gain);
-    gain.connect(audioContext.destination);
 
     audioContextRef.current = audioContext;
     analyserRef.current = analyser;
-    if (audioContext.state !== "running") await audioContext.resume();
+    if (audioContext.state === "suspended") await audioContext.resume();
   }
 
   async function transcribeBlob(blob, filename) {
@@ -518,6 +550,9 @@ function useVoiceCapture(onText, onError) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Ses çözümlenemedi.");
+      if (!String(data.text || "").trim()) {
+        throw new Error("Ses alındı ancak metne dönüştürülemedi. Mikrofona daha yakın ve net konuşun.");
+      }
       await onText(data.text || "");
     } catch (error) {
       onError(error.message || "Ses çözümlenemedi.");
@@ -555,7 +590,14 @@ function useVoiceCapture(onText, onError) {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
       streamRef.current = stream;
       await startVisualizer(stream);
       const preferredType = supportedRecordingType() || "";
@@ -577,6 +619,10 @@ function useVoiceCapture(onText, onError) {
         startingRef.current = false;
         setRecording(false);
         const mimeType = recorder.mimeType || preferredType || "application/octet-stream";
+        if (!chunksRef.current.length) {
+          onError("Mikrofondan ses verisi alınamadı. Tarayıcı mikrofon ayarlarını kontrol edin.");
+          return;
+        }
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < minimumAudioBytes) {
           onError("Kayıt çok kısa. Biraz daha uzun konuşun.");
@@ -586,7 +632,7 @@ function useVoiceCapture(onText, onError) {
       };
 
       recorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       recordingStartedAtRef.current = Date.now();
       setRecording(true);
       startingRef.current = false;
@@ -616,7 +662,7 @@ function useVoiceCapture(onText, onError) {
         stopTimerRef.current = setTimeout(stopRecording, minimumRecordingMs - elapsed);
         return;
       }
-      recorderRef.current.requestData?.();
+      if (!chunksRef.current.length) recorderRef.current.requestData?.();
       recorderRef.current.stop();
       return;
     }
@@ -657,6 +703,7 @@ function useVoiceCapture(onText, onError) {
 
 function App() {
   const [path, setPath] = useState(window.location.pathname);
+  const [viewNonce, setViewNonce] = useState(0);
 
   useEffect(() => {
     function handlePopState() {
@@ -667,42 +714,65 @@ function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  function navigate(nextPath) {
-    if (nextPath === window.location.pathname) return;
+  function navigate(nextPath, options = {}) {
+    const { refresh = false } = options;
+    if (nextPath === window.location.pathname) {
+      if (refresh) setViewNonce((current) => current + 1);
+      return;
+    }
     window.history.pushState({}, "", nextPath);
     setPath(nextPath);
   }
 
   if (path.startsWith("/customer")) return <CustomerScreen />;
 
-  const section = path.startsWith("/rep/labels") ? "labels" : "sales";
-  return <RepScreen section={section} navigate={navigate} />;
+  const section = path.startsWith("/rep/labels")
+    ? "labels"
+    : path.startsWith("/rep/customers")
+      ? "customers"
+      : "sales";
+  return <RepScreen key={`${section}-${viewNonce}`} section={section} navigate={navigate} />;
 }
 
 function RepScreen({ section, navigate }) {
   const [customers, setCustomers] = useState(loadCustomers);
-  const [step, setStep] = useState("product_input");
+  const [step, setStep] = useState("customer_id");
   const [command, setCommand] = useState("");
   const [transcript, setTranscript] = useState("");
   const [matches, setMatches] = useState([]);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [customerId, setCustomerId] = useState("");
   const [customer, setCustomer] = useState(null);
+  const [customerNotification, setCustomerNotification] = useState(null);
   const [message, setMessage] = useState("");
   const [saleConfirmed, setSaleConfirmed] = useState(false);
+  const selectedProductRef = useRef(null);
 
   const repVoice = useVoiceCapture(handleRepTranscript, (error) => setMessage(error));
+
+  useEffect(() => {
+    selectedProductRef.current = selectedProduct;
+  }, [selectedProduct]);
 
   useEffect(() => {
     const channel = new BroadcastChannel("sales-demo");
     channel.onmessage = (event) => {
       if (event.data?.type === "customer_saved") {
         const nextCustomers = loadCustomers();
+        const savedCustomer = normalizeCustomer(event.data.customer);
         setCustomers(nextCustomers);
-        setCustomer(event.data.customer);
-        setCustomerId(event.data.customer.idNumber);
-        setMessage("Müşteri kaydı tamamlandı.");
-        setStep("sale_summary");
+        setCustomer(savedCustomer);
+        setCustomerId(savedCustomer.idNumber);
+        setCustomerNotification(savedCustomer);
+        setSaleConfirmed(false);
+
+        if (selectedProductRef.current) {
+          setMessage("Müşteri kaydı tamamlandı.");
+          setStep("sale_summary");
+        } else {
+          setMessage("Yeni müşteri kaydı alındı. Şimdi ürün seçin.");
+          setStep("product_input");
+        }
       }
     };
     return () => channel.close();
@@ -809,14 +879,30 @@ function RepScreen({ section, navigate }) {
     setStep("customer_wait");
   }
 
-  function resetSale() {
+  function continueAfterProduct() {
+    setCustomerNotification(null);
+    setStep("sale_summary");
+  }
+
+  function goToProductSelection() {
     setStep("product_input");
+    setMessage("Müşteri hazır. Şimdi ürün seçin.");
+  }
+
+  function submitRepCommand() {
+    if (!command.trim()) return;
+    handleRepTranscript(command);
+  }
+
+  function resetSale() {
+    setStep("customer_id");
     setCommand("");
     setTranscript("");
     setMatches([]);
     setSelectedProduct(null);
     setCustomerId("");
     setCustomer(null);
+    setCustomerNotification(null);
     setMessage("");
     setSaleConfirmed(false);
   }
@@ -832,7 +918,7 @@ function RepScreen({ section, navigate }) {
           <button
             type="button"
             className={`sidebar-nav-button ${section === "sales" ? "active" : ""}`}
-            onClick={() => navigate("/rep")}
+            onClick={() => navigate("/rep", { refresh: true })}
           >
             <Mic size={18} />
             <span>
@@ -843,11 +929,22 @@ function RepScreen({ section, navigate }) {
           <button
             type="button"
             className={`sidebar-nav-button ${section === "labels" ? "active" : ""}`}
-            onClick={() => navigate("/rep/labels")}
+            onClick={() => navigate("/rep/labels", { refresh: true })}
           >
             <Tag size={18} />
             <span>
               <strong>Etiketler</strong>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`sidebar-nav-button ${section === "customers" ? "active" : ""}`}
+            onClick={() => navigate("/rep/customers", { refresh: true })}
+          >
+            <Users size={18} />
+            <span>
+              <strong>Müşteriler</strong>
             </span>
           </button>
         </div>
@@ -860,17 +957,40 @@ function RepScreen({ section, navigate }) {
       <div className={`wizard-shell ${section === "sales" && step === "product_input" ? "voice-shell" : ""}`}>
         <header className="wizard-topbar">
           <div>
-            <h1>{section === "sales" ? "Satış" : "Etiketler"}</h1>
+            <h1>{section === "sales" ? "Satış" : section === "labels" ? "Etiketler" : "Müşteriler"}</h1>
           </div>
         </header>
 
         {section === "sales" ? (
           <section className={`wizard-stage ${step === "product_input" ? "voice-stage" : ""}`}>
+            {customerNotification && (
+              <button
+                type="button"
+                className="sales-notification-bar notification-button"
+                onClick={goToProductSelection}
+              >
+                <div>
+                  <p className="eyebrow">Yeni müşteri kaydı</p>
+                  <strong>{formatCustomerName(customerNotification)}</strong>
+                </div>
+                <span>Ürün seçimine geç</span>
+              </button>
+            )}
             {step === "product_input" && (
               <div className="voice-step">
-                <p className="step-count">1/5</p>
+                <p className="step-count">2/4</p>
                 <h2>Ürün kaydı</h2>
-                <p className="step-copy">Ürün kodunu, modelini veya varyantını söyleyin.</p>
+                <p className="step-copy">Ürün kodunu, modelini veya varyantını yazın ya da söyleyin.</p>
+                <div className="rep-text-entry">
+                  <input
+                    value={command}
+                    onChange={(event) => setCommand(event.target.value)}
+                    placeholder="Örn. Samsung QE55Q70C"
+                  />
+                  <button className="primary" type="button" onClick={submitRepCommand} disabled={!command.trim()}>
+                    Ürünü ara
+                  </button>
+                </div>
                 <HoldToTalk voice={repVoice} idleText="Basılı tut konuş" activeText="Bırakınca işlenecek" />
                 {transcript && <p className="transcript-line">{transcript}</p>}
                 {message && <div className="status-line">{message}</div>}
@@ -879,9 +999,19 @@ function RepScreen({ section, navigate }) {
 
             {step === "product_choose" && (
               <div className="wizard-panel wide-panel">
-                <p className="step-count">2/5</p>
+                <p className="step-count">3/4</p>
                 <h2>Doğru katalog kaydını seçin</h2>
                 {transcript && <p className="transcript-line">{transcript}</p>}
+                <div className="rep-text-entry compact-rep-entry">
+                  <input
+                    value={command}
+                    onChange={(event) => setCommand(event.target.value)}
+                    placeholder="Numara yazın veya yeni ürün arayın"
+                  />
+                  <button className="primary" type="button" onClick={submitRepCommand} disabled={!command.trim()}>
+                    İşle
+                  </button>
+                </div>
                 <ProductResults matches={matches} selectedProduct={selectedProduct} onSelect={selectProduct} />
                 <HoldToTalk voice={repVoice} idleText="Basılı tut, numarayı söyle" activeText="Bırakınca seçilecek" compact />
                 <div className="button-row centered">
@@ -895,13 +1025,13 @@ function RepScreen({ section, navigate }) {
 
             {step === "product_confirm" && selectedProduct && (
               <div className="wizard-panel">
-                <p className="step-count">2/5</p>
+                <p className="step-count">3/4</p>
                 <h2>Bu ürün mü?</h2>
                 <ProductCard product={selectedProduct} />
                 <div className="button-row centered">
-                  <button className="primary" onClick={() => setStep("customer_id")}>
+                  <button className="primary" onClick={continueAfterProduct}>
                     <Check size={16} />
-                    Ürünü ekle
+                    {customer ? "Satışı hazırla" : "Ürünü ekle"}
                   </button>
                   <button onClick={() => setStep("product_input")}>
                     <RotateCcw size={16} />
@@ -913,9 +1043,9 @@ function RepScreen({ section, navigate }) {
 
             {step === "customer_id" && (
               <div className="wizard-panel">
-                <p className="step-count">3/5</p>
-                <h2>Müşteriyi bulun</h2>
-                <p className="step-copy">T.C. kimlik numarasını girin.</p>
+                <p className="step-count">1/4</p>
+                <h2>Müşteriyi hazırlayın</h2>
+                <p className="step-copy">T.C. kimlik numarasını girin veya müşteri ekranından kaydı tamamlayın.</p>
                 <input
                   className="large-input"
                   value={customerId}
@@ -933,13 +1063,13 @@ function RepScreen({ section, navigate }) {
 
             {step === "customer_confirm" && customer && (
               <div className="wizard-panel">
-                <p className="step-count">4/5</p>
+                <p className="step-count">1/4</p>
                 <h2>Müşteri bulundu</h2>
                 <CustomerCard customer={customer} />
                 <div className="button-row centered">
-                  <button className="primary" onClick={() => setStep("sale_summary")}>
+                  <button className="primary" onClick={goToProductSelection}>
                     <Check size={16} />
-                    Devam et
+                    Ürün seçimine geç
                   </button>
                   <button onClick={() => setStep("customer_id")}>
                     <ArrowLeft size={16} />
@@ -951,7 +1081,7 @@ function RepScreen({ section, navigate }) {
 
             {step === "customer_missing" && (
               <div className="wizard-panel">
-                <p className="step-count">4/5</p>
+                <p className="step-count">1/4</p>
                 <h2>Müşteri kayıtlı değil</h2>
                 <p className="step-copy">Kayıt formunu müşteri ekranına gönderin.</p>
                 <button className="primary action-button" onClick={sendOnboarding}>
@@ -967,9 +1097,9 @@ function RepScreen({ section, navigate }) {
 
             {step === "customer_wait" && (
               <div className="wizard-panel">
-                <p className="step-count">4/5</p>
+                <p className="step-count">1/4</p>
                 <h2>Müşteri formu dolduruyor</h2>
-                <p className="step-copy">{message}</p>
+                <p className="step-copy">Kayıt tamamlanınca bu ekranda bildirim görünecek.</p>
                 <a className="customer-link" href="/customer" target="_blank" rel="noreferrer">
                   Müşteri ekranını aç
                 </a>
@@ -978,7 +1108,7 @@ function RepScreen({ section, navigate }) {
 
             {step === "sale_summary" && (
               <div className="wizard-panel">
-                <p className="step-count">5/5</p>
+                <p className="step-count">4/4</p>
                 <h2>Satışı onaylayın</h2>
                 <Summary selectedProduct={selectedProduct} customer={customer} />
                 <div className="button-row centered">
@@ -995,9 +1125,13 @@ function RepScreen({ section, navigate }) {
               </div>
             )}
           </section>
-        ) : (
+        ) : section === "labels" ? (
           <section className="wizard-stage labels-stage">
             <LabelManagementScreen />
+          </section>
+        ) : (
+          <section className="wizard-stage customers-stage">
+            <CustomerListScreen customers={customers} />
           </section>
         )}
       </div>
@@ -1107,8 +1241,9 @@ function Waveform({ voice, compact }) {
     if (!canvas) return undefined;
 
     const context = canvas.getContext("2d");
+    let frame = 0;
     let rafId = 0;
-    let idlePhase = 0;
+    const data = new Uint8Array(2048);
 
     function resize() {
       const ratio = window.devicePixelRatio || 1;
@@ -1118,47 +1253,53 @@ function Waveform({ voice, compact }) {
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
 
-    function drawBars(values, width, height, color) {
-      const barCount = compact ? 28 : 40;
-      const gap = 4;
-      const barWidth = Math.max(3, (width - gap * (barCount - 1)) / barCount);
-      let x = 0;
-
-      context.fillStyle = color;
-      for (let i = 0; i < barCount; i += 1) {
-        const sourceIndex = Math.floor((i / barCount) * values.length);
-        const normalized = Math.max(0.08, values[sourceIndex] / 255);
-        const barHeight = Math.max(6, normalized * (height - 10));
-        const y = (height - barHeight) / 2;
-        context.beginPath();
-        context.roundRect(x, y, barWidth, barHeight, 999);
-        context.fill();
-        x += barWidth + gap;
-      }
-    }
-
     function draw() {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
       const analyser = voice.getAnalyser();
+      frame += 1;
 
       context.clearRect(0, 0, width, height);
       context.fillStyle = "#f8fafc";
       context.fillRect(0, 0, width, height);
 
+      context.lineWidth = compact ? 2 : 3;
+      context.lineCap = "round";
+      context.strokeStyle = voice.recording ? "#155c86" : "#8aa4b6";
+      context.beginPath();
+
       if (voice.recording && analyser) {
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        analyser.getByteFrequencyData(data);
-        drawBars(data, width, height, "#155c86");
+        analyser.getByteTimeDomainData(data);
+
+        let energy = 0;
+        for (let i = 0; i < data.length; i += 1) {
+          const normalized = data[i] / 128 - 1;
+          energy += normalized * normalized;
+        }
+
+        const rms = Math.sqrt(energy / data.length);
+        const speakingThreshold = 0.018;
+
+        if (rms > speakingThreshold) {
+          const boost = Math.max(1.4, Math.min(4.8, 1 + rms * 24));
+          const slice = data.length / width;
+
+          for (let x = 0; x < width; x += 1) {
+            const sample = data[Math.floor(x * slice)] / 128 - 1;
+            const y = height / 2 + sample * height * 0.34 * boost;
+            if (x === 0) context.moveTo(x, y);
+            else context.lineTo(x, y);
+          }
+        } else {
+          context.moveTo(0, height / 2);
+          context.lineTo(width, height / 2);
+        }
       } else {
-        const idleBars = new Uint8Array(compact ? 28 : 40).map((_, index) => {
-          const wave = Math.sin(idlePhase / 12 + index / 3);
-          return 30 + Math.max(0, wave) * 30;
-        });
-        drawBars(idleBars, width, height, "#b8c7d3");
-        idlePhase += 1;
+        context.moveTo(0, height / 2);
+        context.lineTo(width, height / 2);
       }
 
+      context.stroke();
       rafId = requestAnimationFrame(draw);
     }
 
@@ -1218,6 +1359,63 @@ function Summary({ selectedProduct, customer }) {
         <span>Tutar</span>
         <strong>{selectedProduct ? formatPrice(selectedProduct.price) : "-"}</strong>
       </div>
+    </div>
+  );
+}
+
+function CustomerListScreen({ customers }) {
+  const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const directory = buildCustomerDirectory(customers);
+
+  const visibleCustomers = directory.filter((customer) => {
+    if (filter === "shop" && !customer.shopCustomer) return false;
+    if (!query.trim()) return true;
+    return normalize(formatCustomerName(customer)).includes(normalize(query));
+  });
+
+  return (
+    <div className="customer-list-layout">
+      <section className="wizard-panel customer-list-panel">
+        <div className="customer-list-header">
+          <div>
+            <p className="step-count">Müşteri listesi</p>
+            <h2>Müşteriler</h2>
+          </div>
+          <div className="customer-filter-tabs">
+            <button
+              type="button"
+              className={filter === "all" ? "active" : ""}
+              onClick={() => setFilter("all")}
+            >
+              Tüm müşteriler
+            </button>
+            <button
+              type="button"
+              className={filter === "shop" ? "active" : ""}
+              onClick={() => setFilter("shop")}
+            >
+              Mağaza müşterileri
+            </button>
+          </div>
+        </div>
+
+        <input
+          className="compact-search-input"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Müşteri ara"
+        />
+
+        <div className="customer-name-list">
+          {visibleCustomers.map((customer) => (
+            <div className="customer-name-row" key={customer.idNumber}>
+              <strong>{formatCustomerName(customer)}</strong>
+            </div>
+          ))}
+          {!visibleCustomers.length && <div className="empty">Müşteri bulunamadı.</div>}
+        </div>
+      </section>
     </div>
   );
 }
@@ -1449,7 +1647,7 @@ function LabelManagementScreen() {
     setSavedTemplates(nextTemplates);
     saveLabelTemplates(nextTemplates);
     setDraft(normalized);
-    setMessage("Etiket tasarımı kaydedildi.");
+    setMessage("");
   }
 
   return (
@@ -1534,7 +1732,7 @@ function LabelManagementScreen() {
                         type="button"
                         key={option.id}
                         className={`adjustment-button ${bulkAdjustmentId === option.id ? "active" : ""}`}
-                        onClick={() => setBulkAdjustmentId(option.id)}
+                        onClick={() => setBulkAdjustmentId((current) => (current === option.id ? "" : option.id))}
                       >
                         {option.label}
                       </button>
@@ -1569,7 +1767,7 @@ function LabelManagementScreen() {
                         type="button"
                         key={option.id}
                         className={`adjustment-button ${bulkAdjustmentId === option.id ? "active" : ""}`}
-                        onClick={() => setBulkAdjustmentId(option.id)}
+                        onClick={() => setBulkAdjustmentId((current) => (current === option.id ? "" : option.id))}
                       >
                         {option.label}
                       </button>
@@ -1671,21 +1869,7 @@ function LabelManagementScreen() {
               </section>
 
               <section className="editor-card">
-                <p className="step-count">Boyut ve fiyat</p>
-                <div className="size-preset-options">
-                  {labelSizePresets.map((preset) => (
-                    <button
-                      type="button"
-                      key={preset.id}
-                      className={`size-preset-button ${draft.sizePresetId === preset.id ? "active" : ""}`}
-                      onClick={() => updateDraftField("sizePresetId", preset.id)}
-                    >
-                      <strong>{preset.label}</strong>
-                      <small>{preset.meta}</small>
-                    </button>
-                  ))}
-                </div>
-
+                <p className="step-count">Fiyat</p>
                 <div className="inline-fields compact-grid-gap">
                   <div>
                     <label htmlFor="list-price">Liste fiyatı</label>
@@ -1733,14 +1917,6 @@ function LabelManagementScreen() {
             </div>
 
             <div className="label-preview-stack detail-preview-column">
-              <div className="preview-header-panel">
-                <p className="step-count">Canlı önizleme</p>
-                <div className="product-summary-line">
-                  <strong>{selectedProduct.name}</strong>
-                  <span>{activeSizePreset.meta}</span>
-                </div>
-              </div>
-
               <div
                 className="price-label-preview eink-label-preview"
                 style={{
@@ -1793,39 +1969,6 @@ function LabelManagementScreen() {
                 </button>
               )}
 
-              <div className="preview-adjustments">
-                <div className="adjustment-section preview-adjustment-section">
-                  <h3>İndirim seçenekleri</h3>
-                  <div className="adjustment-options">
-                    {discountOptions.map((option) => (
-                      <button
-                        type="button"
-                        key={option.id}
-                        className={`adjustment-button ${draft.adjustmentId === option.id ? "active" : ""}`}
-                        onClick={() => applyPriceOption(option)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="adjustment-section preview-adjustment-section">
-                  <h3>Artış seçenekleri</h3>
-                  <div className="adjustment-options">
-                    {increaseOptions.map((option) => (
-                      <button
-                        type="button"
-                        key={option.id}
-                        className={`adjustment-button ${draft.adjustmentId === option.id ? "active" : ""}`}
-                        onClick={() => applyPriceOption(option)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -1848,7 +1991,6 @@ function CustomerScreen() {
   const [neighborhood, setNeighborhood] = useState("");
   const [addressLine, setAddressLine] = useState("");
   const [buildingNo, setBuildingNo] = useState("");
-  const [customerStep, setCustomerStep] = useState("voice");
   const [customerTranscript, setCustomerTranscript] = useState("");
   const [formMessage, setFormMessage] = useState("");
   const [savedCustomer, setSavedCustomer] = useState(null);
@@ -1868,7 +2010,6 @@ function CustomerScreen() {
         setNeighborhood("");
         setAddressLine("");
         setBuildingNo("");
-        setCustomerStep("voice");
         setCustomerTranscript("");
         setFormMessage("");
         setSavedCustomer(null);
@@ -1914,12 +2055,7 @@ function CustomerScreen() {
       parsed.addressLine || parsed.address,
       parsed.buildingNo
     ].filter(Boolean).length;
-    if (filled) {
-      setFormMessage("Bilgiler çıkarıldı. Kontrol edin.");
-      setCustomerStep("review");
-    } else {
-      setFormMessage("Ses çözümlendi, doldurulacak alan bulunamadı.");
-    }
+    setFormMessage(filled ? "Sesli bilgi forma işlendi. Kontrol edin." : "Ses çözümlendi, doldurulacak alan bulunamadı.");
   }
 
   function submitCustomer(event) {
@@ -1942,7 +2078,6 @@ function CustomerScreen() {
     channel.postMessage({ type: "customer_saved", customer });
     channel.close();
     setSavedCustomer(customer);
-    setCustomerStep("done");
   }
 
   const formReady =
@@ -1961,18 +2096,25 @@ function CustomerScreen() {
       <section className="customer-panel customer-voice-panel voice-step">
         <p className="eyebrow">Müşteri ekranı</p>
         <h1>{savedCustomer ? "Kayıt tamamlandı" : "Müşteri kaydı"}</h1>
-        {!request && <div className="empty">Satış temsilcisinden kayıt isteği bekleniyor.</div>}
 
-        {request && !savedCustomer && customerStep === "voice" && (
-          <div className="customer-voice-step">
+        {!savedCustomer && (
+          <form onSubmit={submitCustomer} className="customer-review">
             <p className="step-copy customer-copy">
-              Kimlik numaranızı, adınızı ve adresinizi tek seferde söyleyin.
+              Bilgilerinizi yazarak veya konuşarak doldurabilirsiniz.
             </p>
-            <HoldToTalk
-              voice={customerVoice}
-              idleText="Basılı tut konuş"
-              activeText="Bırakınca işlenecek"
-            />
+            {request && <div className="status-line">Temsilci ekranından kayıt isteği alındı.</div>}
+
+            <button
+              type="button"
+              className="voice-fill-button"
+              onClick={customerVoice.toggleRecording}
+              disabled={customerVoice.loading}
+              aria-pressed={customerVoice.recording}
+            >
+              <Mic size={16} />
+              {customerVoice.recording ? "Kaydı durdur" : customerVoice.loading ? "Çözümleniyor" : "Sesle doldur"}
+            </button>
+
             {customerTranscript && (
               <div className="natural-text">
                 <span>Söylenen</span>
@@ -1980,17 +2122,7 @@ function CustomerScreen() {
               </div>
             )}
             {formMessage && <div className="status-line">{formMessage}</div>}
-          </div>
-        )}
 
-        {request && !savedCustomer && customerStep === "review" && (
-          <form onSubmit={submitCustomer} className="customer-review">
-            {customerTranscript && (
-              <div className="natural-text">
-                <span>Söylenen</span>
-                <strong>{customerTranscript}</strong>
-              </div>
-            )}
             <label htmlFor="customer-id">T.C. kimlik numarası</label>
             <input
               id="customer-id"
@@ -2032,17 +2164,10 @@ function CustomerScreen() {
             <label htmlFor="building-no">No</label>
             <input id="building-no" value={buildingNo} onChange={(event) => setBuildingNo(event.target.value)} />
 
-            <div className="button-row">
-              <button className="primary" disabled={!formReady}>
-                <UserPlus size={16} />
-                Kaydı tamamla
-              </button>
-              <button type="button" onClick={() => setCustomerStep("voice")}>
-                <RotateCcw size={16} />
-                Tekrar söyle
-              </button>
-            </div>
-            {formMessage && <div className="status-line">{formMessage}</div>}
+            <button className="primary wide" disabled={!formReady}>
+              <UserPlus size={16} />
+              Kaydı tamamla
+            </button>
           </form>
         )}
 
@@ -2050,6 +2175,19 @@ function CustomerScreen() {
           <div className="confirmation">
             <CustomerCard customer={savedCustomer} />
             <div className="success">Temsilci ekranına gönderildi.</div>
+            <div className="loyalty-card">
+              <p className="step-count">Oliz fırsatı</p>
+              <h3>Oliz ile avantajları kaçırmayın</h3>
+              <p>
+                Uygulamayı indirerek kampanyaları takip edebilir, puan kazanabilir ve size özel fırsatları
+                görebilirsiniz.
+              </p>
+              <div className="button-row">
+                <a className="customer-link wide" href="https://www.oliz.com.tr" target="_blank" rel="noreferrer">
+                  Oliz’i incele
+                </a>
+              </div>
+            </div>
           </div>
         )}
       </section>

@@ -151,7 +151,11 @@ p {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  height: 100vh;
+  left: 0;
   padding: 24px 18px;
+  position: sticky;
+  top: 0;
 }
 
 .rep-sidebar h2 {
@@ -286,6 +290,33 @@ p {
   padding-top: clamp(44px, 7vh, 76px);
 }
 
+.sales-notification-bar {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  width: 100%;
+}
+
+.sales-notification-bar strong {
+  display: block;
+  font-size: 15px;
+}
+
+.sales-notification-bar span {
+  color: var(--text-soft);
+}
+
+.notification-button {
+  cursor: pointer;
+  text-align: left;
+}
+
 .wizard-panel,
 .customer-panel {
   background: var(--surface);
@@ -384,6 +415,18 @@ p {
   margin: 4px auto 0;
   min-height: 48px;
   min-width: 190px;
+}
+
+.rep-text-entry {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  margin-top: 18px;
+}
+
+.compact-rep-entry {
+  margin-bottom: 18px;
+  margin-top: 0;
 }
 
 .primary {
@@ -539,28 +582,28 @@ p {
 
 .voice-dock {
   align-items: center;
-  background: var(--surface-soft);
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  background: #f8fafc;
+  border: 1px solid #dce3ea;
+  border-radius: 8px;
   box-shadow: none;
   display: grid;
   gap: 16px;
   grid-template-columns: 80px minmax(0, 1fr);
-  padding: 18px;
+  padding: 16px;
 }
 
 .hold-button {
   align-content: center;
-  background: var(--text);
-  border-color: var(--text);
+  background: #155c86;
+  border-color: #155c86;
   border-radius: 999px;
-  box-shadow: none;
+  box-shadow: 0 10px 20px rgba(21, 92, 134, 0.18);
   color: #ffffff;
   display: inline-grid;
   gap: 8px;
   justify-items: center;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 800;
   height: 72px;
   min-height: 72px;
   padding: 0;
@@ -569,8 +612,8 @@ p {
 }
 
 .compact-hold .hold-button {
-  border-radius: 12px;
-  box-shadow: none;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(21, 92, 134, 0.18);
   display: inline-flex;
   font-size: 16px;
   min-height: 58px;
@@ -580,22 +623,26 @@ p {
 
 .hold-button:hover:not(:disabled),
 .hold-button.recording {
-  background: #000000;
-  border-color: #000000;
+  background: #104867;
+  border-color: #104867;
 }
 
 .hold-button.recording {
-  box-shadow: 0 0 0 6px rgba(17, 24, 39, 0.08);
+  box-shadow:
+    0 0 0 5px rgba(21, 92, 134, 0.12),
+    0 10px 20px rgba(21, 92, 134, 0.24);
 }
 
 .compact-hold .hold-button.recording {
-  box-shadow: 0 0 0 6px rgba(17, 24, 39, 0.08);
+  box-shadow:
+    0 0 0 5px rgba(21, 92, 134, 0.15),
+    0 16px 32px rgba(21, 92, 134, 0.22);
 }
 
 .mic-mark {
   align-items: center;
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
   border-radius: 999px;
   display: inline-flex;
   height: 36px;
@@ -616,19 +663,19 @@ p {
 }
 
 .hold-label {
-  color: var(--text);
+  color: #17202b;
   display: block;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 850;
   line-height: 1.1;
 }
 
 .hold-state {
-  color: var(--text-soft);
+  color: #155c86;
   display: block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0;
   text-transform: uppercase;
 }
 
@@ -647,9 +694,9 @@ p {
 }
 
 .waveform {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #d8e0e7;
+  border-radius: 8px;
   box-shadow: none;
   display: block;
   height: 56px;
@@ -658,10 +705,10 @@ p {
 }
 
 .compact-hold .waveform {
-  background: var(--surface-soft);
-  border-radius: 12px;
-  border-color: var(--border);
-  border-top: 1px solid var(--border);
+  background: #f8fafc;
+  border-radius: 8px;
+  border-color: #dce3ea;
+  border-top: 1px solid #dce3ea;
   box-shadow: none;
   height: 48px;
 }
@@ -703,7 +750,8 @@ p {
   margin: 18px auto 0;
 }
 
-.labels-stage {
+.labels-stage,
+.customers-stage {
   align-items: stretch;
   justify-content: flex-start;
   max-width: 1360px;
@@ -714,6 +762,52 @@ p {
   gap: 20px;
   grid-template-columns: 240px minmax(0, 1fr);
   width: 100%;
+}
+
+.customer-list-layout {
+  width: 100%;
+}
+
+.customer-list-panel {
+  width: min(100%, 760px);
+}
+
+.customer-list-header {
+  align-items: start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.customer-filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.customer-filter-tabs button.active {
+  background: var(--surface-muted);
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.customer-name-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.customer-name-row {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.customer-name-row strong {
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .products-panel,
@@ -1163,8 +1257,13 @@ p {
   margin-top: 22px;
 }
 
+.voice-fill-button {
+  margin-top: 18px;
+  width: 100%;
+}
+
 .natural-text {
-  background: #f8fafc;
+  background: var(--surface-soft);
   border: 1px solid #dce3ea;
   border-radius: 8px;
   display: grid;
@@ -1195,6 +1294,26 @@ p {
   margin-top: 20px;
 }
 
+.loyalty-card {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 18px;
+}
+
+.loyalty-card h3 {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+
+.loyalty-card p:last-of-type {
+  color: var(--text-soft);
+  line-height: 1.5;
+}
+
 @media (max-width: 1180px) {
   .label-builder-grid,
   .detail-layout,
@@ -1215,6 +1334,8 @@ p {
   .rep-sidebar {
     border-bottom: 1px solid var(--border);
     border-right: 0;
+    height: auto;
+    position: static;
   }
 
   .sidebar-customer-link {
@@ -1222,8 +1343,13 @@ p {
   }
 
   .labels-layout,
-  .start-screen-layout {
+  .start-screen-layout,
+  .customer-list-header {
     grid-template-columns: 1fr;
+  }
+
+  .customer-list-header {
+    display: grid;
   }
 }
 
@@ -1279,7 +1405,8 @@ p {
   .triple-fields,
   .label-installments-grid,
   .quick-product-prices,
-  .custom-adjustment-inline {
+  .custom-adjustment-inline,
+  .rep-text-entry {
     grid-template-columns: 1fr;
   }
 }
