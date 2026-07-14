@@ -27,13 +27,34 @@ const defaultLocalWhisperPython =
     : path.join(__dirname, ".venv", "bin", "python");
 const localWhisperPython = process.env.LOCAL_WHISPER_PYTHON || defaultLocalWhisperPython;
 const localWhisperScript = path.join(__dirname, "scripts", "local-whisper.py");
+const localWhisperWorkerScript = path.join(__dirname, "scripts", "local-whisper-worker.py");
 const audioConvertScript = path.join(__dirname, "scripts", "convert-audio.py");
+const localWhisperModel = process.env.LOCAL_WHISPER_MODEL || "small";
+const localWhisperTimeoutMs = Number(process.env.LOCAL_WHISPER_TIMEOUT_MS || 120_000);
 const salesSessions = new Map();
 const terminalSessions = new Map();
 const sessionStreams = new Map();
 const terminalStreams = new Map();
 const terminalDisplayConnections = new Map();
 const sessionTtlMs = 30 * 60 * 1000;
+const seedCustomers = [
+  {
+    idNumber: "12345678910",
+    firstName: "Ayşe",
+    lastName: "Yılmaz",
+    phone: "05321234567",
+    city: "İstanbul",
+    state: "Kadıköy",
+    neighborhood: "Moda",
+    addressLine: "Bağdat Caddesi",
+    addressNumber: "42"
+  }
+];
+let localWhisperWorker = null;
+let localWhisperWorkerBuffer = "";
+let localWhisperWorkerReady = false;
+let localWhisperWorkerError = "";
+const localWhisperRequests = new Map();
 
 function sanitizeTerminalId(value) {
   return String(value || "")
@@ -47,6 +68,78 @@ function publicSession(session) {
     ...session,
     displayConnected: (terminalDisplayConnections.get(session.terminalId) || 0) > 0
   };
+}
+
+function splitCustomerName(value) {
+  const parts = cleanCustomerField(value).split(/\s+/).filter(Boolean);
+  if (!parts.length) return { firstName: "", lastName: "" };
+  return {
+    firstName: parts[0],
+    lastName: parts.slice(1).join(" ")
+  };
+}
+
+function sanitizePhoneNumber(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (digits.length === 10 && digits.startsWith("5")) return `0${digits}`;
+  if (digits.length === 12 && digits.startsWith("90")) return `0${digits.slice(2)}`;
+  return digits.slice(0, 15);
+}
+
+function formatCustomerAddress(customer) {
+  return [
+    cleanCustomerField(customer.addressLine),
+    cleanCustomerField(customer.addressNumber) ? `No: ${cleanCustomerField(customer.addressNumber)}` : "",
+    cleanCustomerField(customer.neighborhood) ? `${cleanCustomerField(customer.neighborhood)} Mah.` : "",
+    cleanCustomerField(customer.state),
+    cleanCustomerField(customer.city)
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function sanitizeCustomerProfile(value) {
+  if (!value) return null;
+  const legacyName = cleanCustomerField(value.name).slice(0, 120);
+  const legacyAddress = cleanCustomerField(value.address).slice(0, 500);
+  const legacyNameParts = splitCustomerName(legacyName);
+  const customer = {
+    idNumber: String(value.idNumber || "").replace(/\D/g, "").slice(0, 11),
+    firstName: (cleanCustomerField(value.firstName) || legacyNameParts.firstName).slice(0, 80),
+    lastName: (cleanCustomerField(value.lastName) || legacyNameParts.lastName).slice(0, 80),
+    phone: sanitizePhoneNumber(value.phone),
+    city: cleanCustomerField(value.city).slice(0, 80),
+    state: cleanCustomerField(value.state).slice(0, 80),
+    neighborhood: cleanCustomerField(value.neighborhood).slice(0, 80),
+    addressLine: (cleanCustomerField(value.addressLine) || legacyAddress).slice(0, 220),
+    addressNumber: cleanCustomerField(value.addressNumber).slice(0, 40)
+  };
+
+  customer.name = [customer.firstName, customer.lastName].filter(Boolean).join(" ") || legacyName;
+  customer.address = formatCustomerAddress(customer) || legacyAddress;
+
+  if (customer.idNumber.length !== 11 || !customer.name || !customer.address) return null;
+  return customer;
+}
+
+const customerProfiles = new Map(
+  seedCustomers
+    .map((customer) => sanitizeCustomerProfile(customer))
+    .filter(Boolean)
+    .map((customer) => [customer.idNumber, customer])
+);
+
+function upsertCustomerProfile(value) {
+  const customer = sanitizeCustomerProfile(value);
+  if (!customer) return null;
+  customerProfiles.set(customer.idNumber, customer);
+  return { ...customer };
+}
+
+function customerProfileList() {
+  return Array.from(customerProfiles.values()).sort((left, right) =>
+    left.name.localeCompare(right.name, "tr-TR")
+  );
 }
 
 function writeEvent(response, payload) {
@@ -74,7 +167,7 @@ function createSalesSession(terminalId) {
   const session = {
     id: randomUUID(),
     terminalId,
-    status: "product_input",
+    status: "customer_lookup",
     product: null,
     customerLookupId: "",
     customer: null,
@@ -186,13 +279,130 @@ function extractIdNumber(text) {
   return "";
 }
 
+function cleanCustomerField(value) {
+  return String(value || "")
+    .replace(/^[,.:;\s-]+|[,.:;\s-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeRegExp(value) {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripCustomerIdentity(value, idNumber = "") {
+  let next = String(value || "");
+  const digitWord = "(?:sıfır|sifir|bir|iki|üç|uc|dört|dort|beş|bes|altı|alti|yedi|sekiz|dokuz)";
+  const spokenId = `(?:(?:\\d|${digitWord})\\s*){11}`;
+  const idMarker = "(?:t\\.?\\s*c\\.?|tc|kimlik)";
+
+  next = next.replace(new RegExp(`\\b${idMarker}\\s*(?:kimlik)?\\s*(?:numarası|numarasi|numaram|no)?\\s+${spokenId}`, "giu"), " ");
+  if (idNumber) next = next.replace(new RegExp(idNumber.split("").join("\\s*"), "g"), " ");
+  next = next.replace(/\b\d{11}\b/g, " ");
+  next = next.replace(/\b(?:t\.?\s*c\.?|tc)\s*(?:kimlik)?\s*(?:numarası|numarasi|numaram|no)?\b/giu, " ");
+  next = next.replace(/\bkimlik\s*(?:numarası|numarasi|numaram|no)?\b/giu, " ");
+  return cleanCustomerField(next);
+}
+
+function extractCustomerPhone(text) {
+  const source = String(text || "");
+  const markedPhone = source.match(/\b(?:telefon|tel|gsm)\s*(?:numarası|numarasi|no)?\s*[:：-]?\s*((?:\+?90[\s.-]*)?0?5(?:[\s.-]*\d){9})/iu);
+  const loosePhone = source.match(/(?:^|[^\d])((?:\+?90[\s.-]*)?0?5(?:[\s.-]*\d){9})(?!\d)/u);
+  return sanitizePhoneNumber(markedPhone?.[1] || loosePhone?.[1]);
+}
+
+function extractMarkedCustomerField(text, marker) {
+  const stopMarkers =
+    "(?:t\\.?\\s*c\\.?|tc|kimlik|ad\\s+soyad|adım|adim|ad|soyad|telefon|tel|gsm|şehir|sehir|ilçe|ilce|state|mahalle|mahallesi|adres\\s+satırı|adres\\s+satiri|adres|no|numara|kapı|kapi)";
+  const match = String(text || "").match(
+    new RegExp(`(?:^|[\\s,;])(?:${marker})\\s*(?:[:：-]?\\s*)(.+?)(?=\\s*(?:[,;]|\\b${stopMarkers}\\b)|$)`, "iu")
+  );
+  return cleanCustomerField(match?.[1]);
+}
+
+function parseCustomerDetails(text) {
+  const cleaned = cleanCustomerField(text);
+  if (!cleaned) {
+    return {
+      idNumber: "",
+      firstName: "",
+      lastName: "",
+      phone: "",
+      city: "",
+      state: "",
+      neighborhood: "",
+      addressLine: "",
+      addressNumber: "",
+      name: "",
+      address: ""
+    };
+  }
+
+  const idNumber = extractIdNumber(cleaned);
+  const searchable = stripCustomerIdentity(cleaned, idNumber);
+  const addressMarker = "(?:(?:ev\\s+)?adres(?:im|ım)?|ikametgah(?:ım|im)?|oturduğum\\s+adres|oturdugum\\s+adres)";
+  const nameMarker = "(?:benim\\s+)?(?:ad\\s+soyad(?:ım|im)?|ad(?:ım|im)?|adim|ismim|isim|ben)";
+
+  const nameMatch = searchable.match(new RegExp(`${nameMarker}\\s+(.+?)(?=\\s+${addressMarker}\\b|$)`, "iu"));
+  const addressMatch = searchable.match(new RegExp(`${addressMarker}\\s+(.+)$`, "iu"));
+
+  let name = cleanCustomerField(nameMatch?.[1]);
+  let address = cleanCustomerField(addressMatch?.[1]);
+
+  if ((!name || !address) && /[,;]\s*/.test(cleaned)) {
+    const parts = cleaned
+      .split(/[,;\n]+/)
+      .map((part) => stripCustomerIdentity(part, idNumber))
+      .filter(Boolean);
+    let nameIndex = -1;
+
+    if (!name) {
+      nameIndex = parts.findIndex((part) => /\p{L}/u.test(part) && part.split(/\s+/).length <= 5);
+      if (nameIndex >= 0) name = parts[nameIndex];
+    }
+
+    if (!address) {
+      const addressParts = parts.filter((_, index) => index !== nameIndex);
+      if (addressParts.length) address = addressParts.join(", ");
+    }
+  }
+
+  const fullName = cleanCustomerField(extractMarkedCustomerField(searchable, "ad\\s+soyad(?:ım|im)?|\\bisim\\b|\\bismim\\b")) || name;
+  const splitName = splitCustomerName(fullName);
+  const firstName = cleanCustomerField(extractMarkedCustomerField(searchable, "\\bad(?:ım|im)?\\b|\\badim\\b")) || splitName.firstName;
+  const lastName = cleanCustomerField(extractMarkedCustomerField(searchable, "\\bsoyad(?:ım|im)?\\b|\\bsoyadim\\b")) || splitName.lastName;
+  const phone = extractCustomerPhone(cleaned);
+  const city = extractMarkedCustomerField(searchable, "şehir|sehir|il(?=\\s|[:：-])");
+  const state = extractMarkedCustomerField(searchable, "\\bilçe\\b|\\bilce\\b|\\bstate\\b");
+  const neighborhood = extractMarkedCustomerField(searchable, "\\bmahalle\\b|\\bmahallesi\\b|\\bneighborhood\\b");
+  const addressNumber = extractMarkedCustomerField(searchable, "adres\\s+no|\\bno\\b|\\bnumara\\b|kapı\\s+no|kapi\\s+no");
+  const addressWithoutNumber = addressNumber
+    ? address.replace(new RegExp(`\\b(?:no|numara)\\s*:?\\s*${escapeRegExp(addressNumber)}\\b`, "iu"), "")
+    : address;
+  const addressLine =
+    extractMarkedCustomerField(searchable, "adres\\s+satırı|adres\\s+satiri|\\badres\\b") ||
+    cleanCustomerField(addressWithoutNumber);
+  const next = {
+    idNumber,
+    firstName,
+    lastName,
+    phone,
+    city,
+    state,
+    neighborhood,
+    addressLine,
+    addressNumber
+  };
+
+  return {
+    ...next,
+    name: [firstName, lastName].filter(Boolean).join(" ") || fullName,
+    address: formatCustomerAddress(next) || address
+  };
+}
+
 function fallbackInterpret(text, products = []) {
-  const idNumber = extractIdNumber(text);
-  const name =
-    text.match(/(?:ad(?:im|ım)?|ad soyad(?:im|ım)?|isim)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ\s]+?)(?:\s+adres|\s+ables|\s*$)/)
-      ?.[1]
-      ?.trim() || "";
-  const address = text.match(/(?:adres|ables)(?:im|ım)?\s+(.+)$/i)?.[1]?.trim() || "";
+  const customer = parseCustomerDetails(text);
   const selectionNumber = parseSelectionNumber(text);
   const normalizedText = normalizeTurkish(text);
   const matchedProduct =
@@ -211,7 +421,7 @@ function fallbackInterpret(text, products = []) {
     matchedProductCode: matchedProduct?.code || "",
     matchConfidence: matchedProduct ? 0.75 : 0,
     matchReason: matchedProduct ? "Local exact or model match." : "",
-    customer: { idNumber, name, address },
+    customer,
     confidence: 0.4
   };
 }
@@ -313,57 +523,131 @@ async function transcribeWithOpenAI(openai, file) {
   });
 }
 
+function rejectLocalWhisperRequests(error) {
+  for (const request of localWhisperRequests.values()) {
+    clearTimeout(request.timer);
+    request.reject(error);
+  }
+  localWhisperRequests.clear();
+}
+
+function handleLocalWhisperLine(line) {
+  if (!line.trim()) return;
+
+  let payload;
+  try {
+    payload = JSON.parse(line);
+  } catch {
+    localWhisperWorkerError = line.slice(0, 1000);
+    return;
+  }
+
+  if (payload.type === "ready") {
+    localWhisperWorkerReady = true;
+    localWhisperWorkerError = "";
+    return;
+  }
+
+  if (!payload.id || !localWhisperRequests.has(payload.id)) return;
+  const request = localWhisperRequests.get(payload.id);
+  localWhisperRequests.delete(payload.id);
+  clearTimeout(request.timer);
+
+  if (payload.error) {
+    request.reject(new Error(payload.error));
+    return;
+  }
+
+  request.resolve({ text: String(payload.text || "") });
+}
+
+function ensureLocalWhisperWorker() {
+  if (localWhisperWorker && !localWhisperWorker.killed) return localWhisperWorker;
+
+  localWhisperWorkerReady = false;
+  localWhisperWorkerError = "";
+  localWhisperWorkerBuffer = "";
+  localWhisperWorker = spawn(localWhisperPython, [localWhisperWorkerScript], {
+    env: {
+      ...process.env,
+      LOCAL_WHISPER_MODEL: localWhisperModel
+    },
+    cwd: __dirname,
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+
+  localWhisperWorker.stdout.on("data", (chunk) => {
+    localWhisperWorkerBuffer += chunk.toString();
+    const lines = localWhisperWorkerBuffer.split("\n");
+    localWhisperWorkerBuffer = lines.pop() || "";
+    for (const line of lines) handleLocalWhisperLine(line);
+  });
+
+  localWhisperWorker.stderr.on("data", (chunk) => {
+    localWhisperWorkerError = chunk.toString().split("\n").slice(-4).join("\n");
+  });
+
+  localWhisperWorker.on("error", (error) => {
+    localWhisperWorker = null;
+    localWhisperWorkerReady = false;
+    rejectLocalWhisperRequests(error);
+  });
+
+  localWhisperWorker.on("close", (code) => {
+    const errorMessage =
+      localWhisperWorkerError ||
+      (code === 0 ? "Local Whisper worker stopped." : `Local Whisper worker exited with ${code}.`);
+    localWhisperWorker = null;
+    localWhisperWorkerReady = false;
+    rejectLocalWhisperRequests(new Error(errorMessage));
+  });
+
+  return localWhisperWorker;
+}
+
+async function transcribeWithLocalWorker(audioPath) {
+  const worker = ensureLocalWhisperWorker();
+  if (!worker.stdin?.writable) {
+    throw new Error("Local Whisper worker başlatılamadı.");
+  }
+
+  return new Promise((resolve, reject) => {
+    const id = randomUUID();
+    const timer = setTimeout(() => {
+      localWhisperRequests.delete(id);
+      reject(new Error("Ses çözümleme zaman aşımına uğradı. Daha kısa bir kayıt deneyin."));
+    }, localWhisperTimeoutMs);
+
+    localWhisperRequests.set(id, { resolve, reject, timer });
+    worker.stdin.write(`${JSON.stringify({ id, audioPath })}\n`, (error) => {
+      if (!error) return;
+      localWhisperRequests.delete(id);
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
 async function transcribeLocally(file) {
   if (file.size < 2048) {
     throw new Error("Kayıt çok kısa veya boş. Biraz daha uzun basılı tutun.");
   }
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sales-audio-"));
-  const extension = file.mimetype?.includes("webm") ? ".webm" : ".audio";
+  const extension = audioExtension(file);
   const audioPath = path.join(tmpDir, `speech${extension}`);
 
   try {
     await fs.writeFile(audioPath, file.buffer);
-    return await new Promise((resolve, reject) => {
-      const child = spawn(localWhisperPython, [localWhisperScript, audioPath], {
-        env: {
-          ...process.env,
-          LOCAL_WHISPER_MODEL: process.env.LOCAL_WHISPER_MODEL || "tiny"
-        },
-        cwd: __dirname
-      });
-
-      let stdout = "";
-      let stderr = "";
-      child.stdout.on("data", (chunk) => {
-        stdout += chunk.toString();
-      });
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-      });
-      child.on("error", reject);
-      child.on("close", (code) => {
-        if (code !== 0) {
-          const rawError = stderr || stdout || `Local Whisper exited with ${code}`;
-          const failedAudio = /Failed to load audio|Error opening input|invalid as first byte|End of file|EBML/i.test(rawError);
-          reject(
-            new Error(
-              failedAudio
-                ? "Ses kaydı okunamadı. Kayıt çok kısa, boş veya bozuk olabilir."
-                : rawError.split("\n").slice(-4).join("\n")
-            )
-          );
-          return;
-        }
-
-        try {
-          const lastLine = stdout.trim().split("\n").at(-1) || "{}";
-          resolve(JSON.parse(lastLine));
-        } catch (error) {
-          reject(new Error(`Invalid local Whisper output: ${stdout || error.message}`));
-        }
-      });
-    });
+    return await transcribeWithLocalWorker(audioPath);
+  } catch (error) {
+    const message = String(error?.message || "");
+    const failedAudio = /Failed to load audio|Error opening input|invalid as first byte|End of file|EBML/i.test(message);
+    throw new Error(
+      failedAudio
+        ? "Ses kaydı okunamadı. Kayıt çok kısa, boş veya bozuk olabilir."
+        : message || "Ses çözümlenemedi."
+    );
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
@@ -379,6 +663,29 @@ app.post("/api/sales-sessions", (req, res) => {
   const session = createSalesSession(terminalId);
   broadcastSession(session);
   res.status(201).json(publicSession(session));
+});
+
+app.get("/api/customers", (_req, res) => {
+  res.json(customerProfileList());
+});
+
+app.get("/api/customers/:idNumber", (req, res) => {
+  const idNumber = String(req.params.idNumber || "").replace(/\D/g, "").slice(0, 11);
+  const customer = customerProfiles.get(idNumber);
+  if (!customer) {
+    res.status(404).json({ error: "Müşteri bulunamadı." });
+    return;
+  }
+  res.json({ ...customer });
+});
+
+app.post("/api/customers", (req, res) => {
+  const customer = upsertCustomerProfile(req.body);
+  if (!customer) {
+    res.status(400).json({ error: "Kimlik, ad, soyad ve adres bilgileri gerekli." });
+    return;
+  }
+  res.status(201).json(customer);
 });
 
 app.get("/api/sales-sessions/:id", (req, res) => {
@@ -415,13 +722,7 @@ app.patch("/api/sales-sessions/:id", (req, res) => {
     session.customerLookupId = String(next.customerLookupId || "").replace(/\D/g, "").slice(0, 11);
   }
   if (Object.hasOwn(next, "customer")) {
-    session.customer = next.customer
-      ? {
-          idNumber: String(next.customer.idNumber || "").replace(/\D/g, "").slice(0, 11),
-          name: String(next.customer.name || "").trim().slice(0, 120),
-          address: String(next.customer.address || "").trim().slice(0, 500)
-        }
-      : null;
+    session.customer = next.customer ? sanitizeCustomerProfile(next.customer) : null;
   }
   if (typeof next.displayProgress === "string") {
     session.displayProgress = next.displayProgress.slice(0, 40);
@@ -429,6 +730,9 @@ app.patch("/api/sales-sessions/:id", (req, res) => {
   if (next.status === "sale_complete") {
     session.customerLookupId = "";
     session.customer = null;
+  }
+  if (next.status === "customer_complete" && session.customer) {
+    session.customer = upsertCustomerProfile(session.customer) || session.customer;
   }
   session.updatedAt = new Date().toISOString();
   session.expiresAt = new Date(Date.now() + sessionTtlMs).toISOString();
@@ -488,7 +792,9 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     localWhisperConfigured: true,
-    localWhisperModel: process.env.LOCAL_WHISPER_MODEL || "tiny",
+    localWhisperModel,
+    localWhisperWorkerReady,
+    localWhisperWorkerRunning: Boolean(localWhisperWorker && !localWhisperWorker.killed),
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY),
     interpretProvider: process.env.INTERPRET_PROVIDER || "local",
     transcriptionModel: process.env.OPENAI_TRANSCRIBE_MODEL || "whisper-1",
@@ -560,6 +866,7 @@ app.post("/api/interpret", async (req, res) => {
           content:
             "Türkçe perakende satış asistanı için kısa konuşmaları yapılandır. " +
             "Sadece söylenen bilgileri çıkar. Eksik alanları boş string veya 0 bırak. " +
+            "Müşteri modunda ad, soyad, telefon, şehir, state/ilçe, mahalle, adres satırı ve adres numarasını ayrı alanlara böl. " +
             "Ürün modu için verilen katalogdan en yakın ürünü bul. Kod, marka, model, ekran boyutu, teknoloji, kapasite, devir ve ürün tipi ipuçlarını birlikte değerlendir. " +
             "selectionNumber sadece kullanıcı ekrandaki sonuçlardan birinci/ikinci/üçüncü/dördüncü gibi bir seçenek seçiyorsa dolsun; 55 inç, 120 Hz, 9 kg gibi ürün özelliklerinden selectionNumber çıkarma. " +
             "Belirsizse matchedProductCode boş kalsın ve matchConfidence düşük olsun. Katalogda olmayan ürün kodu uydurma."
@@ -592,10 +899,30 @@ app.post("/api/interpret", async (req, res) => {
                 additionalProperties: false,
                 properties: {
                   idNumber: { type: "string" },
+                  firstName: { type: "string" },
+                  lastName: { type: "string" },
+                  phone: { type: "string" },
+                  city: { type: "string" },
+                  state: { type: "string" },
+                  neighborhood: { type: "string" },
+                  addressLine: { type: "string" },
+                  addressNumber: { type: "string" },
                   name: { type: "string" },
                   address: { type: "string" }
                 },
-                required: ["idNumber", "name", "address"]
+                required: [
+                  "idNumber",
+                  "firstName",
+                  "lastName",
+                  "phone",
+                  "city",
+                  "state",
+                  "neighborhood",
+                  "addressLine",
+                  "addressNumber",
+                  "name",
+                  "address"
+                ]
               },
               confidence: { type: "number" }
             },
@@ -617,9 +944,31 @@ app.post("/api/interpret", async (req, res) => {
     const interpreted = JSON.parse(response.output_text);
     interpreted.selectionNumber = parseSelectionNumber(text);
     const fallbackIdNumber = extractIdNumber(text);
+    const fallbackCustomer = parseCustomerDetails(text);
     const interpretedIdNumber = String(interpreted.customer?.idNumber || "").replace(/\D/g, "").slice(0, 11);
     if (fallbackIdNumber.length === 11 && interpretedIdNumber.length !== 11) {
       interpreted.customer.idNumber = fallbackIdNumber;
+    }
+    for (const field of [
+      "firstName",
+      "lastName",
+      "phone",
+      "city",
+      "state",
+      "neighborhood",
+      "addressLine",
+      "addressNumber",
+      "name",
+      "address"
+    ]) {
+      if (!cleanCustomerField(interpreted.customer?.[field])) interpreted.customer[field] = fallbackCustomer[field] || "";
+    }
+    interpreted.customer.phone = sanitizePhoneNumber(interpreted.customer.phone);
+    if (!cleanCustomerField(interpreted.customer.name)) {
+      interpreted.customer.name = [interpreted.customer.firstName, interpreted.customer.lastName].filter(Boolean).join(" ");
+    }
+    if (!cleanCustomerField(interpreted.customer.address)) {
+      interpreted.customer.address = formatCustomerAddress(interpreted.customer);
     }
     res.json({ source: "openai", ...interpreted });
   } catch (error) {

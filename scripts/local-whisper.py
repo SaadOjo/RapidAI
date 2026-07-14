@@ -27,7 +27,7 @@ def main():
       ffmpeg_shim.symlink_to(ffmpeg_path)
     os.environ["PATH"] = f"{shim_dir}{os.pathsep}{os.environ.get('PATH', '')}"
 
-    model_name = os.environ.get("LOCAL_WHISPER_MODEL", "tiny")
+    model_name = os.environ.get("LOCAL_WHISPER_MODEL", "small")
     model = whisper.load_model(model_name)
     result = model.transcribe(str(audio_path), language="tr", fp16=False)
 

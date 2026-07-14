@@ -9,7 +9,7 @@ The demo has two paired screens:
 
 Open the customer screen from the link in the representative header. The link includes the terminal pairing ID, and both screens receive live sale-session updates from the server.
 
-Default mode uses local Whisper for Turkish speech-to-text and local deterministic parsing for form/product fields. No OpenAI API key is required for the default setup.
+Default mode uses browser Turkish speech recognition first for fast live text, then falls back to a persistent local Whisper worker for speech-to-text. Local deterministic parsing fills form/product fields, so no OpenAI API key is required for the default setup.
 
 ## Prerequisites
 
@@ -59,7 +59,8 @@ Default `.env.example`:
 ```env
 OPENAI_API_KEY=
 TRANSCRIBE_PROVIDER=local
-LOCAL_WHISPER_MODEL=tiny
+LOCAL_WHISPER_MODEL=small
+LOCAL_WHISPER_TIMEOUT_MS=120000
 INTERPRET_PROVIDER=local
 OPENAI_TRANSCRIBE_MODEL=whisper-1
 OPENAI_INTERPRET_MODEL=gpt-4o-mini
@@ -69,7 +70,8 @@ HOST=127.0.0.1
 
 Useful options:
 
-- `LOCAL_WHISPER_MODEL=tiny|base|small|medium|large`
+- `LOCAL_WHISPER_MODEL=tiny|base|small|medium|large` (`small` is the default for better Turkish names and addresses; use `base` for a lighter first run)
+- `LOCAL_WHISPER_TIMEOUT_MS=120000` to control the local Whisper fallback timeout
 - `LOCAL_WHISPER_PYTHON=/path/to/python` if you do not use `.venv/bin/python`
 - `TRANSCRIBE_PROVIDER=openai` to use OpenAI transcription instead of local Whisper
 - `INTERPRET_PROVIDER=openai` to use OpenAI for structured field extraction and fuzzy catalog matching
@@ -133,4 +135,4 @@ If it still does not load, allow incoming connections for Node/Codex in macOS Fi
 - With `INTERPRET_PROVIDER=openai`, product utterances are matched against the current catalog using code, brand, model, product type, and specs such as size, capacity, panel type, and refresh rate.
 - Microphone capture works best in Chrome or Safari opened directly, not embedded browser views.
 - Browsers require HTTPS for microphone access on most LAN addresses. `localhost` is the development exception.
-- Local Whisper can be slow on first run because it downloads and loads the model.
+- Local Whisper can be slow on first run because it downloads and loads the selected model.
