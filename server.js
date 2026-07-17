@@ -809,7 +809,11 @@ app.post("/api/transcribe", upload.single("audio"), async (req, res) => {
   }
 
   try {
-    if (process.env.TRANSCRIBE_PROVIDER !== "openai") {
+    const requestedProvider = String(req.body?.provider || "").toLowerCase();
+    const configuredProvider = process.env.TRANSCRIBE_PROVIDER === "openai" ? "openai" : "local";
+    const provider = ["local", "openai"].includes(requestedProvider) ? requestedProvider : configuredProvider;
+
+    if (provider === "local") {
       const localResult = await transcribeLocally(req.file);
       res.json({ source: "local_whisper", text: localResult.text || "" });
       return;

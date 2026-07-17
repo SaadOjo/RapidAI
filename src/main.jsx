@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  AudioLines,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -707,6 +708,13 @@ function getTerminalId() {
   return id;
 }
 
+const transcriptionModeIds = new Set(["browser", "local", "openai"]);
+
+function loadTranscriptionMode() {
+  const stored = localStorage.getItem("salesTranscriptionMode");
+  return transcriptionModeIds.has(stored) ? stored : "browser";
+}
+
 function maskId(value) {
   const digits = String(value || "").replace(/\D/g, "");
   if (digits.length < 4) return digits;
@@ -1337,7 +1345,7 @@ async function interpretTranscript(text, mode, context = {}) {
   return response.json();
 }
 
-function useVoiceCapture(onText, onError) {
+function useVoiceCapture(onText, onError, transcriptionMode = "browser") {
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
   const streamRef = useRef(null);
@@ -1360,6 +1368,7 @@ function useVoiceCapture(onText, onError) {
   const [browserSpeechAvailable, setBrowserSpeechAvailable] = useState(false);
   const minimumRecordingMs = 700;
   const minimumAudioBytes = 2048;
+  const activeTranscriptionMode = transcriptionModeIds.has(transcriptionMode) ? transcriptionMode : "browser";
 
   function cleanSpeechTranscript(value) {
     return String(value || "")
@@ -1495,12 +1504,13 @@ function useVoiceCapture(onText, onError) {
     }
   }
 
-  async function transcribeBlob(blob, filename) {
-    setLoadingLabel("Ses çözümleniyor");
+  async function transcribeBlob(blob, filename, provider) {
+    setLoadingLabel(provider === "local" ? "Yerel Whisper çözümlüyor" : "OpenAI çözümlüyor");
     setLoading(true);
     try {
       const formData = new FormData();
       formData.append("audio", blob, filename);
+      formData.append("provider", provider);
 
       const response = await fetch("/api/transcribe", {
         method: "POST",
@@ -1585,8 +1595,15 @@ function useVoiceCapture(onText, onError) {
 
     const canRecordAudio = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
     const canUseBrowserSpeech = Boolean(speechRecognitionClass());
+    const selectedMode = activeTranscriptionMode;
+    const useBrowserSpeech = selectedMode === "browser";
 
-    if (!canRecordAudio && canUseBrowserSpeech) {
+    if (useBrowserSpeech && !canUseBrowserSpeech) {
+      onError("Bu tarayıcı canlı konuşma yazımını desteklemiyor. Yerel Whisper veya OpenAI seçin.");
+      return;
+    }
+
+    if (!canRecordAudio && useBrowserSpeech) {
       startSpeechOnlyRecording();
       return;
     }
@@ -1600,7 +1617,7 @@ function useVoiceCapture(onText, onError) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       await startVisualizer(stream);
-      startBrowserSpeechRecognition();
+      if (useBrowserSpeech) startBrowserSpeechRecognition();
       const preferredType = supportedRecordingType() || "";
       const recorder = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined);
       chunksRef.current = [];
@@ -1610,11 +1627,15 @@ function useVoiceCapture(onText, onError) {
       };
 
       recorder.onstop = async () => {
-        const browserTranscript = await stopBrowserSpeechRecognition();
+        const browserTranscript = useBrowserSpeech ? await stopBrowserSpeechRecognition() : "";
         cleanupStream();
         setRecording(false);
-        if (browserTranscript) {
-          await applyTranscript(browserTranscript);
+        if (useBrowserSpeech) {
+          if (browserTranscript) {
+            await applyTranscript(browserTranscript);
+            return;
+          }
+          onError("Tarayıcı konuşmayı metne çeviremedi. Başka bir model seçin veya tekrar deneyin.");
           return;
         }
 
@@ -1624,7 +1645,7 @@ function useVoiceCapture(onText, onError) {
           onError("Kayıt çok kısa. Biraz daha uzun basılı tutun.");
           return;
         }
-        await transcribeBlob(blob, recordingFilename(mimeType));
+        await transcribeBlob(blob, recordingFilename(mimeType), selectedMode);
       };
 
       recorderRef.current = recorder;
@@ -1702,12 +1723,44 @@ function useVoiceCapture(onText, onError) {
 function App() {
   const [path, setPath] = useState(window.location.pathname);
   const [salesResetKey, setSalesResetKey] = useState(0);
+  const [transcriptionMode, setTranscriptionMode] = useState(loadTranscriptionMode);
+  const [transcriptionModels, setTranscriptionModels] = useState({
+    local: "Whisper (yerel)",
+    openai: "OpenAI"
+  });
 
   useEffect(() => {
     const handlePopState = () => setPath(window.location.pathname);
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  useEffect(() => {
+    fetch("/api/health")
+      .then((response) => response.ok ? response.json() : null)
+      .then((health) => {
+        if (!health) return;
+        setTranscriptionModels({
+          local: `Whisper ${health.localWhisperModel || "yerel"}`,
+          openai: health.transcriptionModel || "OpenAI"
+        });
+      })
+      .catch(() => {});
+
+    const handleStorage = (event) => {
+      if (event.key === "salesTranscriptionMode" && transcriptionModeIds.has(event.newValue)) {
+        setTranscriptionMode(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
+  function updateTranscriptionMode(nextMode) {
+    if (!transcriptionModeIds.has(nextMode)) return;
+    localStorage.setItem("salesTranscriptionMode", nextMode);
+    setTranscriptionMode(nextMode);
+  }
 
   function navigate(href, event, options = {}) {
     if (event && (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
@@ -1725,10 +1778,16 @@ function App() {
     }
   }
 
-  if (path.startsWith("/customer")) return <CustomerScreen />;
-  if (path.startsWith("/rep/labels")) return <LabelWorkspace onNavigate={navigate} />;
-  if (path.startsWith("/rep/customers")) return <CustomerDirectoryWorkspace onNavigate={navigate} />;
-  return <RepScreen onNavigate={navigate} resetKey={salesResetKey} />;
+  const transcriptionProps = {
+    transcriptionMode,
+    transcriptionModels,
+    onTranscriptionModeChange: updateTranscriptionMode
+  };
+
+  if (path.startsWith("/customer")) return <CustomerScreen transcriptionMode={transcriptionMode} />;
+  if (path.startsWith("/rep/labels")) return <LabelWorkspace onNavigate={navigate} {...transcriptionProps} />;
+  if (path.startsWith("/rep/customers")) return <CustomerDirectoryWorkspace onNavigate={navigate} {...transcriptionProps} />;
+  return <RepScreen onNavigate={navigate} resetKey={salesResetKey} {...transcriptionProps} />;
 }
 
 function RepNavigation({ active, onNavigate }) {
@@ -1750,7 +1809,38 @@ function RepNavigation({ active, onNavigate }) {
   );
 }
 
-function RepShell({ active, action, children, eyebrow, meta, onNavigate, title, workspaceClassName = "" }) {
+function TranscriptionSelector({ disabled = false, models, onChange, value }) {
+  return (
+    <label className="transcription-selector" title="Transkripsiyon modeli">
+      <AudioLines size={16} />
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        aria-label="Transkripsiyon modeli"
+      >
+        <option value="browser">Tarayıcı</option>
+        <option value="local">{models.local}</option>
+        <option value="openai">{models.openai}</option>
+      </select>
+    </label>
+  );
+}
+
+function RepShell({
+  active,
+  action,
+  children,
+  eyebrow,
+  meta,
+  onNavigate,
+  onTranscriptionModeChange,
+  title,
+  transcriptionDisabled = false,
+  transcriptionMode,
+  transcriptionModels,
+  workspaceClassName = ""
+}) {
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -1762,7 +1852,15 @@ function RepShell({ active, action, children, eyebrow, meta, onNavigate, title, 
             </div>
             <RepNavigation active={active} onNavigate={onNavigate} />
           </div>
-          {action}
+          <div className="rep-header-actions">
+            <TranscriptionSelector
+              disabled={transcriptionDisabled}
+              models={transcriptionModels}
+              onChange={onTranscriptionModeChange}
+              value={transcriptionMode}
+            />
+            {action}
+          </div>
         </div>
       </header>
 
@@ -1780,7 +1878,13 @@ function RepShell({ active, action, children, eyebrow, meta, onNavigate, title, 
   );
 }
 
-function RepScreen({ onNavigate, resetKey }) {
+function RepScreen({
+  onNavigate,
+  onTranscriptionModeChange,
+  resetKey,
+  transcriptionMode,
+  transcriptionModels
+}) {
   const [customers, setCustomers] = useState(loadCustomers);
   const [step, setStep] = useState("customer_id");
   const [transcript, setTranscript] = useState("");
@@ -1795,7 +1899,7 @@ function RepScreen({ onNavigate, resetKey }) {
   const [productTextMode, setProductTextMode] = useState(false);
   const [productText, setProductText] = useState("");
 
-  const repVoice = useVoiceCapture(handleRepTranscript, (error) => setMessage(error));
+  const repVoice = useVoiceCapture(handleRepTranscript, (error) => setMessage(error), transcriptionMode);
   const customerDisplayUrl = `/customer?terminal=${encodeURIComponent(terminalId)}`;
 
   function applySession(nextSession) {
@@ -2100,6 +2204,10 @@ function RepScreen({ onNavigate, resetKey }) {
       eyebrow="Satış akışı"
       title="Temsilci çalışma alanı"
       onNavigate={onNavigate}
+      onTranscriptionModeChange={onTranscriptionModeChange}
+      transcriptionDisabled={repVoice.recording || repVoice.loading}
+      transcriptionMode={transcriptionMode}
+      transcriptionModels={transcriptionModels}
       action={(
         <a className={`display-status ${session?.displayConnected ? "connected" : ""}`} href={customerDisplayUrl} target="_blank" rel="noreferrer">
             <span className="connection-dot" /><Monitor size={17} />
@@ -2507,13 +2615,16 @@ function Summary({ selectedProduct, customer }) {
   );
 }
 
-function CustomerDirectoryWorkspace({ onNavigate }) {
+function CustomerDirectoryWorkspace({ onNavigate, onTranscriptionModeChange, transcriptionMode, transcriptionModels }) {
   return (
     <RepShell
       active="customers"
       eyebrow="Müşteri yönetimi"
       title="Müşteri listesi"
       onNavigate={onNavigate}
+      onTranscriptionModeChange={onTranscriptionModeChange}
+      transcriptionMode={transcriptionMode}
+      transcriptionModels={transcriptionModels}
       workspaceClassName="customer-directory-workspace"
     >
       <CustomerDirectoryScreen />
@@ -2624,13 +2735,16 @@ function CustomerDirectoryScreen() {
   );
 }
 
-function LabelWorkspace({ onNavigate }) {
+function LabelWorkspace({ onNavigate, onTranscriptionModeChange, transcriptionMode, transcriptionModels }) {
   return (
     <RepShell
       active="labels"
       eyebrow="Etiket yönetimi"
       title="Ürün etiketleri"
       onNavigate={onNavigate}
+      onTranscriptionModeChange={onTranscriptionModeChange}
+      transcriptionMode={transcriptionMode}
+      transcriptionModels={transcriptionModels}
       workspaceClassName="label-workspace"
     >
       <LabelManagementScreen />
@@ -3285,7 +3399,7 @@ function LabelManagementScreen() {
   );
 }
 
-function CustomerScreen() {
+function CustomerScreen({ transcriptionMode }) {
   const [terminalId] = useState(() => {
     const fromUrl = new URLSearchParams(window.location.search).get("terminal");
     if (fromUrl) localStorage.setItem("salesTerminalId", fromUrl);
@@ -3309,7 +3423,7 @@ function CustomerScreen() {
   const [independentComplete, setIndependentComplete] = useState(false);
   const activeSessionRef = useRef("");
   const previousStatusRef = useRef("");
-  const customerVoice = useVoiceCapture(handleCustomerTranscript, (error) => setFormMessage(error));
+  const customerVoice = useVoiceCapture(handleCustomerTranscript, (error) => setFormMessage(error), transcriptionMode);
   const currentCustomerDraft = {
     idNumber,
     firstName,

@@ -9,7 +9,7 @@ The demo has two paired screens:
 
 Open the customer screen from the link in the representative header. The link includes the terminal pairing ID, and both screens receive live sale-session updates from the server.
 
-Default mode uses browser Turkish speech recognition first for fast live text, then falls back to a persistent local Whisper worker for speech-to-text. Local deterministic parsing fills form/product fields, so no OpenAI API key is required for the default setup.
+The representative toolbar lets you compare browser Turkish speech recognition, a persistent local Whisper worker, and OpenAI transcription. Browser recognition is the default. Local deterministic parsing fills form/product fields, so no OpenAI API key is required for the default setup.
 
 ## Prerequisites
 
@@ -76,6 +76,8 @@ Useful options:
 - `TRANSCRIBE_PROVIDER=openai` to use OpenAI transcription instead of local Whisper
 - `INTERPRET_PROVIDER=openai` to use OpenAI for structured field extraction and fuzzy catalog matching
 - `HOST=0.0.0.0` to allow other devices on the same LAN to access the app
+
+The toolbar selection overrides `TRANSCRIBE_PROVIDER` for that recording. Comparison mode does not silently switch providers: browser mode uses only browser recognition, while local and OpenAI modes send the recorded audio directly to the selected backend.
 
 If using OpenAI providers, set:
 
