@@ -9,17 +9,7 @@ if ! command -v npm >/dev/null 2>&1; then
   exit 1
 fi
 
-PYTHON_BIN="${PYTHON:-python3}"
-if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
-  echo "python3 is required. Install Python 3.10+ first." >&2
-  exit 1
-fi
-
 npm install
-
-"$PYTHON_BIN" -m venv .venv
-.venv/bin/python -m pip install --upgrade pip setuptools wheel
-.venv/bin/python -m pip install -r requirements.txt
 
 if [ ! -f .env ]; then
   cp .env.example .env

@@ -3,6 +3,12 @@ dist/
 .venv/
 *.log
 .env
+.certs/
+.wrangler/
 .DS_Store
 __pycache__/
 .pytest_cache/
+data/uavt/*.csv
+data/uavt/create_tables_mysql.sql
+demo-*.png
+sample-*.aiff

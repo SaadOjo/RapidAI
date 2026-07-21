@@ -5,7 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "node server.js",
+    "dev:https": "HOST=0.0.0.0 TLS_CERT_FILE=.certs/lan-cert.pem TLS_KEY_FILE=.certs/lan-key.pem node server.js",
+    "dev:worker": "npm run build && wrangler dev",
     "build": "vite build",
+    "deploy": "npm run build && wrangler deploy",
+    "setup:https": "./scripts/setup-lan-https.sh",
+    "test:customer-details": "node scripts/test-customer-details-pipeline.mjs",
+    "test:customer-details:validate": "node scripts/test-customer-details-pipeline.mjs --validate-only",
+    "test:customer-details:tuning": "node scripts/test-customer-details-pipeline.mjs --set=tuning",
+    "test:customer-details:holdout": "node scripts/test-customer-details-pipeline.mjs --set=holdout",
+    "test:customer-id": "node scripts/test-customer-id-pipeline.mjs",
+    "test:customer-id:validate": "node scripts/test-customer-id-pipeline.mjs --validate-only",
+    "test:customer-id:tuning": "node scripts/test-customer-id-pipeline.mjs --set=tuning",
+    "test:customer-id:holdout": "node scripts/test-customer-id-pipeline.mjs --set=holdout",
+    "test:functional": "node scripts/test-functional-regressions.mjs",
     "start": "NODE_ENV=production node server.js",
     "preview": "vite preview --host 127.0.0.1"
   },
@@ -19,5 +32,8 @@
     "react": "latest",
     "react-dom": "latest",
     "vite": "latest"
+  },
+  "devDependencies": {
+    "wrangler": "^4.112.0"
   }
 }
