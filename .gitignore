@@ -10,5 +10,6 @@ __pycache__/
 .pytest_cache/
 data/uavt/*.csv
 data/uavt/create_tables_mysql.sql
+data/address-retrieval/
 demo-*.png
 sample-*.aiff

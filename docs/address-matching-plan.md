@@ -1,6 +1,6 @@
 # Turkish address reconstruction and registry matching
 
-Status: planned; dataset downloaded locally, matching pipeline not yet implemented.
+Status: embedding-only Eskişehir proof of concept completed; application integration not implemented. See [`address-retrieval-experiment.md`](address-retrieval-experiment.md) for results.
 
 ## Goal
 
@@ -37,9 +37,11 @@ The upstream repository does not state the source snapshot date or provide an ex
 
 Initial prototype:
 
-- `text-embedding-3-small` for query and offline registry embeddings
-- Cloudflare Vectorize, pgvector, or another approximate-nearest-neighbor index
-- A constrained reranker over the top 10–20 candidate paths
+- `text-embedding-3-large` at 3,072 dimensions for query and offline registry embeddings
+- Exact local cosine-similarity search for the Eskişehir experiment
+- One embedding per canonical address path
+
+The completed embedding-only experiment found 76.88% top-1 and 84.38% top-2 holdout retrieval accuracy, but the thresholded pass/fail contract reached only 33% overall accuracy. A vector similarity threshold alone is therefore insufficient.
 
 Potential later improvement:
 

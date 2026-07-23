@@ -172,9 +172,9 @@ npm run test:customer-details:holdout
 
 Validation commands do not call OpenAI. Tuning and holdout commands require the app to be running and make billed model requests. Set `BASE_URL` to evaluate another deployment.
 
-## Planned address matching
+## Address matching research
 
-The proposed registry-backed Turkish address reconstruction pipeline is documented in [`docs/address-matching-plan.md`](docs/address-matching-plan.md). Raw UAVT-style street data is kept locally under `data/uavt/` and excluded from Git pending source, license, and freshness verification.
+The registry-backed Turkish address reconstruction plan is documented in [`docs/address-matching-plan.md`](docs/address-matching-plan.md). Results from the completed Eskişehir embedding-only proof of concept are in [`docs/address-retrieval-experiment.md`](docs/address-retrieval-experiment.md). Raw UAVT-style street data and generated vectors are kept locally under `data/` and excluded from Git.
 
 ## Notes
 
